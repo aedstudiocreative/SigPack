@@ -30,20 +30,49 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android Build Tools & Platform 35
+      - name: Configure pre-installed Android SDK
+        shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "Android SDK tidak ditemukan di $SDK_ROOT"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          # Find available sdkmanager binary on runner
+          SDKMANAGER=""
+          if command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          elif [ -d "$SDK_ROOT/cmdline-tools" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            echo "Menggunakan sdkmanager: $SDKMANAGER"
+            set +o pipefail
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+            set -o pipefail
+
+            if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" || echo "Peringatan: gagal mengunduh versi 35, akan memakai versi terpasang."
+            fi
+          fi
+
+          echo "Platform terpasang:"
+          ls -1 "$SDK_ROOT/platforms" || true
+          echo "Build-tools terpasang:"
+          ls -1 "$SDK_ROOT/build-tools" || true
 
       - name: Install npm dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --legacy-peer-deps || npm install --legacy-peer-deps
           else
-            npm install
+            npm install --legacy-peer-deps
           fi
 
       - name: Build web bundle (Vite)
@@ -51,26 +80,32 @@ jobs:
 
       - name: Install Capacitor Android tooling
         run: |
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7 sharp
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7 sharp
 
       - name: Add or sync Android project & apply icon/splash assets
+        shell: bash
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+
+          # Explicitly point Gradle to the runner's Android SDK
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
           mkdir -p android/app/src/main/java/com/aedstudiocreative/sigpack
           cp android-templates/MainActivity.java android/app/src/main/java/com/aedstudiocreative/sigpack/MainActivity.java
           node scripts/generate-android-assets.mjs
           npx cap sync android
 
       - name: Prepare AED.RSA signing keystore
+        shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/aed-release.p12"
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/aed-release.keystore"
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "Menggunakan keystore dari GitHub Secrets..."
             echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
@@ -98,19 +133,22 @@ jobs:
 
       - name: Build release APK with Gradle
         working-directory: android
+        shell: bash
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
       - name: Zipalign, sign (v1 + v2 + v3), and verify APK
+        shell: bash
         run: |
           BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
           if [ ! -d "$BUILD_TOOLS_DIR" ]; then
-            LATEST_BT=$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+            LATEST_BT="$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
             BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/$LATEST_BT"
           fi
+          echo "Menggunakan build-tools: $BUILD_TOOLS_DIR"
 
-          UNSIGNED_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          UNSIGNED_APK="$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)"
           if [ -z "$UNSIGNED_APK" ]; then
             echo "APK hasil Gradle tidak ditemukan!"
             exit 1
@@ -123,7 +161,6 @@ jobs:
           "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks "$KEYSTORE_PATH" \
-            --ks-type PKCS12 \
             --ks-pass "env:SIGN_STORE_PASS" \
             --ks-key-alias "$SIGN_KEY_ALIAS" \
             --key-pass "env:SIGN_KEY_PASS" \
