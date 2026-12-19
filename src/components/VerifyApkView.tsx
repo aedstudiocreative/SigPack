@@ -242,16 +242,41 @@ export const VerifyApkView: React.FC<VerifyApkViewProps> = ({
                     </span>
                   </div>
                   <dl className="divide-y divide-slate-200 dark:divide-slate-800 text-xs">
+                    <div className="px-5 py-2.5 space-y-1">
+                      <dt className="text-slate-500 dark:text-slate-400">Subject DN</dt>
+                      <dd className="font-mono text-[11px] text-slate-900 dark:text-slate-100 break-words">
+                        {[
+                          cert.subjectCN ? `CN=${cert.subjectCN}` : '',
+                          cert.subjectOU ? `OU=${cert.subjectOU}` : '',
+                          cert.subjectO ? `O=${cert.subjectO}` : '',
+                          cert.subjectC ? `C=${cert.subjectC}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </dd>
+                    </div>
                     <div className="px-5 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500 dark:text-slate-400 shrink-0">Subject (CN)</dt>
+                      <dt className="text-slate-500 dark:text-slate-400 shrink-0">CN (Nama)</dt>
                       <dd className="text-slate-900 dark:text-slate-100 font-medium text-right break-all">
                         {cert.subjectCN}
                       </dd>
                     </div>
+                    {cert.subjectOU && (
+                      <div className="px-5 py-2.5 flex justify-between gap-4">
+                        <dt className="text-slate-500 dark:text-slate-400 shrink-0">OU (Unit)</dt>
+                        <dd className="text-slate-900 dark:text-slate-100 text-right">{cert.subjectOU}</dd>
+                      </div>
+                    )}
                     {cert.subjectO && (
                       <div className="px-5 py-2.5 flex justify-between gap-4">
-                        <dt className="text-slate-500 dark:text-slate-400 shrink-0">Organisasi</dt>
+                        <dt className="text-slate-500 dark:text-slate-400 shrink-0">O (Organisasi)</dt>
                         <dd className="text-slate-900 dark:text-slate-100 text-right">{cert.subjectO}</dd>
+                      </div>
+                    )}
+                    {cert.subjectC && (
+                      <div className="px-5 py-2.5 flex justify-between gap-4">
+                        <dt className="text-slate-500 dark:text-slate-400 shrink-0">C (Negara)</dt>
+                        <dd className="text-slate-900 dark:text-slate-100 font-mono text-right">{cert.subjectC}</dd>
                       </div>
                     )}
                     <div className="px-5 py-2.5 flex justify-between gap-4">

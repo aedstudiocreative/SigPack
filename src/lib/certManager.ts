@@ -347,20 +347,26 @@ export async function generateSelfSignedCertificate(
   cert.validity.notBefore = notBefore;
   cert.validity.notAfter = notAfter;
 
+  // ASN.1 RDNSequence disimpan dari umum ke spesifik (C -> ST -> L -> O -> OU -> CN)
+  // agar RFC 2253 (apksigner, keytool, Android) menampilkannya berurutan: CN, OU, O, C.
   const attrs: forge.pki.CertificateField[] = [];
-  if (params.commonName.trim()) attrs.push({ name: 'commonName', value: params.commonName.trim() });
-  if (params.organizationalUnit.trim()) {
-    attrs.push({ name: 'organizationalUnitName', value: params.organizationalUnit.trim() });
+  if (params.country.trim()) {
+    attrs.push({ name: 'countryName', value: params.country.trim().toUpperCase().slice(0, 2) });
+  }
+  if (params.state.trim()) {
+    attrs.push({ name: 'stateOrProvinceName', value: params.state.trim() });
+  }
+  if (params.locality.trim()) {
+    attrs.push({ name: 'localityName', value: params.locality.trim() });
   }
   if (params.organization.trim()) {
     attrs.push({ name: 'organizationName', value: params.organization.trim() });
   }
-  if (params.locality.trim()) attrs.push({ name: 'localityName', value: params.locality.trim() });
-  if (params.state.trim()) {
-    attrs.push({ name: 'stateOrProvinceName', value: params.state.trim() });
+  if (params.organizationalUnit.trim()) {
+    attrs.push({ name: 'organizationalUnitName', value: params.organizationalUnit.trim() });
   }
-  if (params.country.trim()) {
-    attrs.push({ name: 'countryName', value: params.country.trim().toUpperCase().slice(0, 2) });
+  if (params.commonName.trim()) {
+    attrs.push({ name: 'commonName', value: params.commonName.trim() });
   }
 
   cert.setSubject(attrs);
@@ -439,7 +445,9 @@ export function getPublicKeySpkiDerBytes(pubKey: forge.pki.rsa.PublicKey): Uint8
 
 export function parseCertificateFromDer(derBytes: Uint8Array): {
   subjectCN: string;
+  subjectOU: string;
   subjectO: string;
+  subjectC: string;
   issuerCN: string;
   serialHex: string;
   notBefore: string;
@@ -457,7 +465,9 @@ export function parseCertificateFromDer(derBytes: Uint8Array): {
   });
   return {
     subjectCN: meta.subjectCN,
+    subjectOU: meta.subjectOU,
     subjectO: meta.subjectO,
+    subjectC: meta.subjectC,
     issuerCN: meta.issuerCN,
     serialHex: meta.serialHex,
     notBefore: meta.notBefore,
@@ -470,7 +480,7 @@ export function parseCertificateFromDer(derBytes: Uint8Array): {
 }
 
 export const DEFAULT_AED_CERT_ID = 'default-aed-rsa-cert';
-const DEFAULT_AED_STORAGE_KEY = 'sigpack_default_aed_rsa_v1';
+const DEFAULT_AED_STORAGE_KEY = 'sigpack_default_aed_rsa_v2';
 
 export const DEFAULT_AED_CERT_DN = {
   commonName: 'AED STUDIO CREATIVE',

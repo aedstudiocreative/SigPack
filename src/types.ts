@@ -71,7 +71,9 @@ export interface ApkInspectionSummary {
   signerCerts: Array<{
     scheme: 'v1' | 'v2';
     subjectCN: string;
+    subjectOU: string;
     subjectO: string;
+    subjectC: string;
     issuerCN: string;
     serialHex: string;
     notBefore: string;
