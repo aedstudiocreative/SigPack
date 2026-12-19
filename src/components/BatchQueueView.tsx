@@ -182,7 +182,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".apk"
+        accept=".apk,application/vnd.android.package-archive"
         multiple
         className="hidden"
         onChange={(e) => {

@@ -193,7 +193,106 @@ export async function writeBlobToDirectory(
   return cleanSub ? `${dirHandle.name}/${cleanSub}/${finalName}` : `${dirHandle.name}/${finalName}`;
 }
 
-export function triggerBlobDownload(blob: Blob, fileName: string): void {
+interface SigPackNativeBridge {
+  isAvailable(): boolean;
+  beginSave(fileName: string, mimeType: string, subfolder: string): string;
+  writeChunk(transferId: string, base64Chunk: string): boolean;
+  finishSave(transferId: string): string;
+  abortSave(transferId: string): void;
+}
+
+function getNativeBridge(): SigPackNativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { SigPackNative?: SigPackNativeBridge }).SigPackNative;
+  try {
+    if (bridge && typeof bridge.isAvailable === 'function' && bridge.isAvailable()) {
+      return bridge;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function isNativeAndroidApp(): boolean {
+  if (getNativeBridge()) return true;
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  try {
+    return Boolean(cap?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+export interface SaveDownloadResult {
+  savedPath: string | null;
+  isNative: boolean;
+}
+
+export async function triggerBlobDownload(
+  blob: Blob,
+  fileName: string,
+  subfolder = 'SigPack'
+): Promise<SaveDownloadResult> {
+  const bridge = getNativeBridge();
+  if (bridge) {
+    const mimeType =
+      blob.type ||
+      (fileName.toLowerCase().endsWith('.apk')
+        ? 'application/vnd.android.package-archive'
+        : fileName.toLowerCase().endsWith('.zip')
+          ? 'application/zip'
+          : 'application/octet-stream');
+
+    const transferId = bridge.beginSave(fileName, mimeType, subfolder || 'SigPack');
+    if (!transferId || transferId.startsWith('ERROR:')) {
+      throw new Error(
+        transferId ? transferId.slice('ERROR:'.length) : 'Gagal menyimpan file ke folder Download.'
+      );
+    }
+
+    try {
+      const CHUNK_SIZE = 512 * 1024; // 512 KB per bridge call
+      for (let offset = 0; offset < blob.size; offset += CHUNK_SIZE) {
+        const slice = blob.slice(offset, Math.min(offset + CHUNK_SIZE, blob.size));
+        const ab = await slice.arrayBuffer();
+        const b64 = uint8ToBase64(new Uint8Array(ab));
+        const ok = bridge.writeChunk(transferId, b64);
+        if (!ok) {
+          throw new Error('Gagal menulis potongan data ke penyimpanan perangkat.');
+        }
+      }
+
+      const result = bridge.finishSave(transferId);
+      if (!result || result.startsWith('ERROR:')) {
+        throw new Error(
+          result ? result.slice('ERROR:'.length) : 'Gagal menyelesaikan penyimpanan file.'
+        );
+      }
+      return {
+        savedPath: result.startsWith('OK:') ? result.slice(3) : result,
+        isNative: true,
+      };
+    } catch (err) {
+      try {
+        bridge.abortSave(transferId);
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -203,15 +302,16 @@ export function triggerBlobDownload(blob: Blob, fileName: string): void {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return { savedPath: null, isNative: false };
 }
 
 export async function downloadSignedBatchAsZip(
   items: ApkQueueItem[],
   zipFolderName: string,
   zipArchiveName: string
-): Promise<number> {
+): Promise<{ count: number; savedPath: string | null; isNative: boolean }> {
   const signedItems = items.filter((item) => item.status === 'signed' && item.signedBlob);
-  if (signedItems.length === 0) return 0;
+  if (signedItems.length === 0) return { count: 0, savedPath: null, isNative: false };
 
   const zip = new JSZip();
   const cleanFolder = zipFolderName.replace(/[\\:*?"<>|]/g, '').trim().replace(/^\/+|\/+$/g, '');
@@ -235,6 +335,10 @@ export async function downloadSignedBatchAsZip(
   const finalZipName = zipArchiveName.toLowerCase().endsWith('.zip')
     ? zipArchiveName
     : `${zipArchiveName || 'hasil-signing-apk'}.zip`;
-  triggerBlobDownload(outBlob, finalZipName);
-  return signedItems.length;
+  const saveRes = await triggerBlobDownload(outBlob, finalZipName, 'SigPack');
+  return {
+    count: signedItems.length,
+    savedPath: saveRes.savedPath,
+    isNative: saveRes.isNative,
+  };
 }

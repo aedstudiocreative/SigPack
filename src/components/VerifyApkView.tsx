@@ -75,7 +75,7 @@ export const VerifyApkView: React.FC<VerifyApkViewProps> = ({
       <input
         ref={inputRef}
         type="file"
-        accept=".apk"
+        accept=".apk,application/vnd.android.package-archive"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];

@@ -8,7 +8,6 @@ import {
   KeyRound,
   Layers,
   Lock,
-  LogOut,
   Menu,
   Moon,
   Play,
@@ -36,6 +35,7 @@ import { quickInspectApkForQueue } from './lib/apkVerifier';
 import { generateId, resolveOutputFilename } from './lib/format';
 import {
   downloadSignedBatchAsZip,
+  isNativeAndroidApp,
   loadSigningHistory,
   loadSigningOptions,
   loadThemeMode,
@@ -174,8 +174,36 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Hardware / browser back-button confirmation guard
+  // Expose overlay closer for native Android Back button, and only register web popstate guard on browsers
   useEffect(() => {
+    const win = window as unknown as {
+      __sigpackCloseOverlay?: () => boolean;
+    };
+
+    win.__sigpackCloseOverlay = () => {
+      if (infoModalRef.current) {
+        setInfoModal(null);
+        return true;
+      }
+      if (menuOpenRef.current) {
+        setMenuOpen(false);
+        return true;
+      }
+      if (exitDialogOpenRef.current) {
+        setExitDialogOpen(false);
+        return true;
+      }
+      return false;
+    };
+
+    // Inside native Android APK, MainActivity OnBackPressedDispatcher owns the exit AlertDialog
+    // to prevent double confirmation dialogs.
+    if (isNativeAndroidApp()) {
+      return () => {
+        delete win.__sigpackCloseOverlay;
+      };
+    }
+
     const pushGuard = () => {
       try {
         window.history.pushState({ [EXIT_SENTINEL_KEY]: true }, '', window.location.href);
@@ -189,20 +217,9 @@ export default function App() {
     }
 
     const handlePopState = () => {
-      if (allowExitRef.current) return;
+      if (allowExitRef.current || isNativeAndroidApp()) return;
 
-      if (infoModalRef.current) {
-        setInfoModal(null);
-        pushGuard();
-        return;
-      }
-      if (menuOpenRef.current) {
-        setMenuOpen(false);
-        pushGuard();
-        return;
-      }
-      if (exitDialogOpenRef.current) {
-        setExitDialogOpen(false);
+      if (win.__sigpackCloseOverlay?.()) {
         pushGuard();
         return;
       }
@@ -212,7 +229,10 @@ export default function App() {
     };
 
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    return () => {
+      delete win.__sigpackCloseOverlay;
+      window.removeEventListener('popstate', handlePopState);
+    };
   }, []);
 
   const handleConfirmExit = useCallback(() => {
@@ -388,24 +408,40 @@ export default function App() {
   }, []);
 
   const handleDownloadItem = useCallback(
-    (item: ApkQueueItem) => {
+    async (item: ApkQueueItem) => {
       if (!item.signedBlob) return;
       const targetName =
         item.outputFileName || resolveOutputFilename(item.fileName, options.filenamePattern);
-      triggerBlobDownload(item.signedBlob, targetName);
+      try {
+        const res = await triggerBlobDownload(
+          item.signedBlob,
+          targetName,
+          options.zipFolderName || 'SigPack'
+        );
+        if (res.isNative && res.savedPath) {
+          showToast('success', `Tersimpan di ${res.savedPath}`);
+        }
+      } catch (err) {
+        showToast('error', err instanceof Error ? err.message : 'Gagal mengunduh file APK.');
+      }
     },
-    [options.filenamePattern]
+    [options.filenamePattern, options.zipFolderName, showToast]
   );
 
   const handleDownloadAllZip = useCallback(async () => {
     try {
-      const count = await downloadSignedBatchAsZip(
+      const res = await downloadSignedBatchAsZip(
         queueItems,
         options.zipFolderName,
         options.zipArchiveName
       );
-      if (count > 0) {
-        showToast('success', `${count} APK berhasil dikemas dan diunduh sebagai ZIP.`);
+      if (res.count > 0) {
+        showToast(
+          'success',
+          res.isNative && res.savedPath
+            ? `${res.count} APK tersimpan di ${res.savedPath}`
+            : `${res.count} APK berhasil dikemas dan diunduh sebagai ZIP.`
+        );
       }
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Gagal membuat file ZIP.');
@@ -565,8 +601,25 @@ export default function App() {
             );
           }
         } else if (options.outputMode === 'individual') {
-          triggerBlobDownload(result.signedBlob, outName);
-          destinationLabel = 'Unduhan Browser';
+          try {
+            const dlRes = await triggerBlobDownload(
+              result.signedBlob,
+              outName,
+              options.zipFolderName || 'SigPack'
+            );
+            if (dlRes.isNative && dlRes.savedPath) {
+              savedToFolder = true;
+              savedPath = dlRes.savedPath;
+              destinationLabel = dlRes.savedPath;
+            } else {
+              destinationLabel = 'Unduhan Browser';
+            }
+          } catch (dlErr) {
+            showToast(
+              'error',
+              dlErr instanceof Error ? dlErr.message : 'Gagal menyimpan file ke Download.'
+            );
+          }
         } else if (options.outputMode === 'zip') {
           destinationLabel = options.zipFolderName
             ? `ZIP / ${options.zipFolderName}`
@@ -634,15 +687,20 @@ export default function App() {
 
     setIsProcessingBatch(false);
 
+    let zipSavedPath: string | null = null;
     if (options.outputMode === 'zip' && newlySignedItems.length > 0 && !stopRequestedRef.current) {
       try {
-        await downloadSignedBatchAsZip(
+        const zipRes = await downloadSignedBatchAsZip(
           newlySignedItems,
           options.zipFolderName,
           options.zipArchiveName
         );
-      } catch {
-        // User can retry via Unduh Semua (ZIP)
+        zipSavedPath = zipRes.savedPath;
+      } catch (zipErr) {
+        showToast(
+          'error',
+          zipErr instanceof Error ? zipErr.message : 'Gagal menyimpan arsip ZIP.'
+        );
       }
     }
 
@@ -658,8 +716,12 @@ export default function App() {
         options.outputMode === 'folder' && activeDir
           ? ` dan disimpan ke folder "${activeDir.name}"`
           : options.outputMode === 'zip'
-            ? ' dan diunduh sebagai arsip ZIP'
-            : '';
+            ? zipSavedPath
+              ? ` dan tersimpan di ${zipSavedPath}`
+              : ' dan diunduh sebagai arsip ZIP'
+            : isNativeAndroidApp()
+              ? ` ke folder Download/${options.zipFolderName || 'SigPack'}`
+              : '';
       showToast('success', `${successCount} APK berhasil ditandatangani${destMsg}.`);
     }
   }, [activeCertMaterial, options, queueItems, outputDirHandle, showToast]);
@@ -822,17 +884,6 @@ export default function App() {
                 >
                   <Lock className="w-4 h-4 text-slate-400 shrink-0" />
                   <span>Kebijakan dan Privasi</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setExitDialogOpen(true);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-md transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4 shrink-0" />
-                  <span>Keluar Aplikasi</span>
                 </button>
               </div>
             </div>

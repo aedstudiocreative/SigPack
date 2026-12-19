@@ -194,39 +194,55 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
     }
   };
 
-  const handleExportP12 = () => {
+  const handleExportP12 = async () => {
     if (!activeMaterial) return;
     if (exportPass.length < 4) {
       setErrorMsg('Masukkan kata sandi minimal 4 karakter untuk melindungi file .p12.');
       return;
     }
     resetMessages();
-    const blob = exportMaterialToPkcs12Blob(
-      activeMaterial,
-      exportPass,
-      activeMaterial.metadata.alias
-    );
-    const safeName = (activeMaterial.metadata.alias || 'sertifikat').replace(/[^a-zA-Z0-9_-]/g, '-');
-    triggerBlobDownload(blob, `${safeName}.p12`);
-    setSuccessMsg(`File ${safeName}.p12 berhasil diunduh.`);
+    try {
+      const blob = exportMaterialToPkcs12Blob(
+        activeMaterial,
+        exportPass,
+        activeMaterial.metadata.alias
+      );
+      const safeName = (activeMaterial.metadata.alias || 'sertifikat').replace(/[^a-zA-Z0-9_-]/g, '-');
+      const res = await triggerBlobDownload(blob, `${safeName}.p12`, 'SigPack');
+      setSuccessMsg(
+        res.isNative && res.savedPath
+          ? `File tersimpan di ${res.savedPath}`
+          : `File ${safeName}.p12 berhasil diunduh.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengekspor file .p12.');
+    }
   };
 
-  const handleExportPem = () => {
+  const handleExportPem = async () => {
     if (!activeMaterial) return;
     resetMessages();
-    const { certPem, keyPem } = exportMaterialToPemFiles(activeMaterial);
-    const safeName = (activeMaterial.metadata.alias || 'sertifikat').replace(/[^a-zA-Z0-9_-]/g, '-');
-    triggerBlobDownload(
-      new Blob([certPem], { type: 'application/x-pem-file' }),
-      `${safeName}.crt.pem`
-    );
-    setTimeout(() => {
-      triggerBlobDownload(
-        new Blob([keyPem], { type: 'application/x-pem-file' }),
-        `${safeName}.key.pem`
+    try {
+      const { certPem, keyPem } = exportMaterialToPemFiles(activeMaterial);
+      const safeName = (activeMaterial.metadata.alias || 'sertifikat').replace(/[^a-zA-Z0-9_-]/g, '-');
+      const certRes = await triggerBlobDownload(
+        new Blob([certPem], { type: 'application/x-pem-file' }),
+        `${safeName}.crt.pem`,
+        'SigPack'
       );
-    }, 250);
-    setSuccessMsg(`File ${safeName}.crt.pem dan ${safeName}.key.pem berhasil diunduh.`);
+      const keyRes = await triggerBlobDownload(
+        new Blob([keyPem], { type: 'application/x-pem-file' }),
+        `${safeName}.key.pem`,
+        'SigPack'
+      );
+      setSuccessMsg(
+        certRes.isNative && certRes.savedPath && keyRes.savedPath
+          ? `Tersimpan di ${certRes.savedPath} dan ${keyRes.savedPath}`
+          : `File ${safeName}.crt.pem dan ${safeName}.key.pem berhasil diunduh.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengekspor file PEM.');
+    }
   };
 
   const handleResetDefault = async () => {

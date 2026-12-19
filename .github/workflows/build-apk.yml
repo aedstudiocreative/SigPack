@@ -92,6 +92,12 @@ jobs:
           # Explicitly point Gradle to the runner's Android SDK
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
+          # Ensure legacy storage permission exists for Android 5-9 (Android 10+ uses MediaStore without permission)
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ] && ! grep -q "WRITE_EXTERNAL_STORAGE" "$MANIFEST"; then
+            sed -i 's|</manifest>|    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n</manifest>|' "$MANIFEST"
+          fi
+
           mkdir -p android/app/src/main/java/com/aedstudiocreative/sigpack
           cp android-templates/MainActivity.java android/app/src/main/java/com/aedstudiocreative/sigpack/MainActivity.java
           node scripts/generate-android-assets.mjs
