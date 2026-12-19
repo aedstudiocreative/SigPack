@@ -1,0 +1,146 @@
+name: Build Android APK (SigPack)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build & Sign APK (AED.RSA)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools & Platform 35
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install npm dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build web bundle (Vite)
+        run: npm run build
+
+      - name: Install Capacitor Android tooling
+        run: |
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7 sharp
+
+      - name: Add or sync Android project & apply icon/splash assets
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          mkdir -p android/app/src/main/java/com/aedstudiocreative/sigpack
+          cp android-templates/MainActivity.java android/app/src/main/java/com/aedstudiocreative/sigpack/MainActivity.java
+          node scripts/generate-android-assets.mjs
+          npx cap sync android
+
+      - name: Prepare AED.RSA signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/aed-release.p12"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Menggunakan keystore dari GitHub Secrets..."
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            echo "SIGN_STORE_PASS=${KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=${KEY_ALIAS:-AED}" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASS=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+          else
+            echo "Membuat keystore PKCS#12 default AED.RSA..."
+            DEFAULT_PASS="aedstudiocreative2026"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
+              -alias AED \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 9125 \
+              -storepass "$DEFAULT_PASS" \
+              -keypass "$DEFAULT_PASS" \
+              -dname "CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID"
+            echo "SIGN_STORE_PASS=$DEFAULT_PASS" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=AED" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASS=$DEFAULT_PASS" >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Build release APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Zipalign, sign (v1 + v2 + v3), and verify APK
+        run: |
+          BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
+          if [ ! -d "$BUILD_TOOLS_DIR" ]; then
+            LATEST_BT=$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+            BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/$LATEST_BT"
+          fi
+
+          UNSIGNED_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$UNSIGNED_APK" ]; then
+            echo "APK hasil Gradle tidak ditemukan!"
+            exit 1
+          fi
+
+          mkdir -p dist-apk
+          ALIGNED_APK="dist-apk/SigPack-aligned.apk"
+          SIGNED_APK="dist-apk/SigPack-AED-signed.apk"
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-type PKCS12 \
+            --ks-pass "env:SIGN_STORE_PASS" \
+            --ks-key-alias "$SIGN_KEY_ALIAS" \
+            --key-pass "env:SIGN_KEY_PASS" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+
+          rm -f "$ALIGNED_APK"
+
+          echo "=== Verifikasi Sertifikat APK ==="
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$SIGNED_APK"
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SigPack-AED-signed-apk
+          path: dist-apk/SigPack-AED-signed.apk
+          retention-days: 30

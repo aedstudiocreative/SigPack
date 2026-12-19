@@ -1,0 +1,6 @@
+{
+  "name": "SigPack — Penandatangan APK Batch",
+  "description": "Aplikasi lokal untuk menandatangani banyak file APK secara otomatis dengan sertifikat kustom (.p12, .pfx, .pem/.key), dukungan skema v1 & v2, zipalign, dan opsi penyimpanan ke folder tujuan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
