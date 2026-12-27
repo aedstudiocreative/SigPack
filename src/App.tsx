@@ -512,9 +512,9 @@ export default function App() {
       showToast('error', 'Sertifikat default sedang disiapkan, coba sebentar lagi.');
       return;
     }
-    if (!options.enableV1 && !options.enableV2) {
+    if (!options.enableV1 && !options.enableV2 && !options.enableV3) {
       setActiveTab('output');
-      showToast('error', 'Aktifkan minimal satu skema tanda tangan (v1 atau v2).');
+      showToast('error', 'Aktifkan minimal satu skema tanda tangan (v1, v2, atau v3).');
       return;
     }
 
@@ -565,6 +565,7 @@ export default function App() {
         const result = await signApkFile(target.file, activeCertMaterial, {
           enableV1: options.enableV1,
           enableV2: options.enableV2,
+          enableV3: options.enableV3,
           enableZipAlign: options.enableZipAlign,
           pageAlignSo: options.pageAlignSo,
           stripExistingSignatures: options.stripExistingSignatures,
@@ -741,7 +742,7 @@ export default function App() {
     !isProcessingBatch &&
     Boolean(activeCertMaterial) &&
     pendingOrErrorCount > 0 &&
-    (options.enableV1 || options.enableV2);
+    (options.enableV1 || options.enableV2 || options.enableV3);
 
   return (
     <div className="min-h-screen flex bg-[#F6F7F9] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">

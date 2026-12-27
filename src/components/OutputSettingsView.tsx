@@ -319,7 +319,7 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
             Skema Tanda Tangan &amp; Optimasi
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Rekomendasi: aktifkan v1, v2, dan zipalign 4-byte untuk kompatibilitas penuh dari Android 5 hingga Android 15.
+            Rekomendasi: aktifkan v1, v2, v3, dan zipalign 4-byte untuk kompatibilitas penuh dari Android 5 hingga Android 15+.
           </p>
         </div>
 
@@ -354,6 +354,23 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
               type="checkbox"
               checked={options.enableV2}
               onChange={(e) => onUpdateOptions({ enableV2: e.target.checked })}
+              className="mt-1 w-4 h-4 accent-teal-700 shrink-0"
+            />
+          </label>
+
+          <label className="px-5 py-4 flex items-start justify-between gap-4 cursor-pointer hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
+            <div>
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                Skema v3 (APK Signature Scheme v3)
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Menyisipkan blok biner v3 (0xf05368c0) untuk Android 9+ (API 28+) beserta proteksi anti-stripping pada v1 dan v2.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={options.enableV3}
+              onChange={(e) => onUpdateOptions({ enableV3: e.target.checked })}
               className="mt-1 w-4 h-4 accent-teal-700 shrink-0"
             />
           </label>
@@ -411,10 +428,10 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
           </label>
         </div>
 
-        {!options.enableV1 && !options.enableV2 && (
+        {!options.enableV1 && !options.enableV2 && !options.enableV3 && (
           <div className="px-5 py-3 bg-red-50 dark:bg-red-950/40 border-t border-red-200 dark:border-red-900/60 flex items-center gap-2 text-xs text-red-800 dark:text-red-300">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>Minimal satu skema tanda tangan (v1 atau v2) harus diaktifkan.</span>
+            <span>Minimal satu skema tanda tangan (v1, v2, atau v3) harus diaktifkan.</span>
           </div>
         )}
       </section>

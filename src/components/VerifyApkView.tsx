@@ -63,10 +63,18 @@ export const VerifyApkView: React.FC<VerifyApkViewProps> = ({
     setTimeout(() => setCopiedKey(null), 1600);
   };
 
+  const hasAnySig = Boolean(
+    result && (result.hasV1Signature || result.hasV2Signature || result.hasV3Signature)
+  );
   const overallValid =
     result &&
-    ((result.hasV2Signature && result.v2Valid === true) ||
-      (result.hasV1Signature && result.v1Valid === true && !result.hasV2Signature)) &&
+    ((result.hasV3Signature && result.v3Valid === true) ||
+      (result.hasV2Signature && result.v2Valid === true) ||
+      (result.hasV1Signature &&
+        result.v1Valid === true &&
+        !result.hasV2Signature &&
+        !result.hasV3Signature)) &&
+    result.v3Valid !== false &&
     result.v2Valid !== false &&
     result.v1Valid !== false;
 
@@ -108,7 +116,7 @@ export const VerifyApkView: React.FC<VerifyApkViewProps> = ({
           {isVerifying ? 'Memverifikasi integritas & tanda tangan…' : 'Pilih atau seret file APK untuk diverifikasi'}
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-          Memeriksa digest chunked SHA-256 &amp; tanda tangan RSA skema v2, blok PKCS#7 skema v1 (seperti AED.RSA), detail sertifikat, serta perataan zipalign 4-byte.
+          Memeriksa digest chunked SHA-256 &amp; tanda tangan RSA skema v2/v3, blok PKCS#7 skema v1 (seperti AED.RSA), detail sertifikat, serta perataan zipalign 4-byte.
         </p>
         <button
           type="button"
@@ -143,9 +151,9 @@ export const VerifyApkView: React.FC<VerifyApkViewProps> = ({
                 <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
                   {overallValid
                     ? 'Tanda tangan kriptografi valid dan integritas file sesuai.'
-                    : result.hasV1Signature || result.hasV2Signature
+                    : hasAnySig
                       ? 'Ditemukan masalah pada salah satu skema tanda tangan.'
-                      : 'File APK ini belum memiliki tanda tangan v1 maupun v2.'}
+                      : 'File APK ini belum memiliki tanda tangan v1, v2, maupun v3.'}
                 </p>
               </div>
             </div>
@@ -154,9 +162,36 @@ export const VerifyApkView: React.FC<VerifyApkViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
             <div className="p-5 space-y-1">
-              <p className="text-xs text-slate-500 dark:text-slate-400">Skema v2 (APK Sig Block 42)</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Skema v3 (APK Sig Block)</p>
+              {result.hasV3Signature ? (
+                result.v3Valid ? (
+                  <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    Valid
+                  </p>
+                ) : (
+                  <p className="text-sm font-semibold text-red-700 dark:text-red-400 inline-flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    Tidak Valid
+                  </p>
+                )
+              ) : (
+                <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">Tidak ada</p>
+              )}
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {result.v3Error ||
+                  (result.v3AlgorithmNames.length > 0
+                    ? `${result.v3AlgorithmNames.join(', ')}${
+                        result.v3MinSdkVersion ? ` · API ${result.v3MinSdkVersion}+` : ''
+                      }`
+                    : 'Blok v3 tidak ditemukan')}
+              </p>
+            </div>
+
+            <div className="p-5 space-y-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400">Skema v2 (APK Sig Block)</p>
               {result.hasV2Signature ? (
                 result.v2Valid ? (
                   <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">

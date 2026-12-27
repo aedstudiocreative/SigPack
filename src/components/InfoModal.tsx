@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FileText, Info, Lock, ShieldCheck, X } from 'lucide-react';
 import { InfoModalType } from '../types';
 import { DEFAULT_AED_CERT_DN } from '../lib/certManager';
+import appIconUrl from '../assets/images/sigpack_app_icon_1797718820994.jpg';
 
 interface InfoModalProps {
   activeModal: InfoModalType | null;
@@ -80,7 +81,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ activeModal, onClose }) =>
                     <ShieldCheck className="w-5 h-5 text-teal-400" />
                   ) : (
                     <img
-                      src="/src/assets/images/sigpack_app_icon_1797718820994.jpg"
+                      src={appIconUrl}
                       alt="Ikon Aplikasi SigPack"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
@@ -103,10 +104,14 @@ export const InfoModal: React.FC<InfoModalProps> = ({ activeModal, onClose }) =>
                 pemrosesan massal (batch processing), skema tanda tangan{' '}
                 <strong className="font-medium text-slate-900 dark:text-slate-100">
                   v1 (JAR/PKCS#7)
-                </strong>{' '}
-                dan{' '}
+                </strong>
+                ,{' '}
                 <strong className="font-medium text-slate-900 dark:text-slate-100">
-                  v2 (APK Signature Scheme v2)
+                  v2
+                </strong>
+                , dan{' '}
+                <strong className="font-medium text-slate-900 dark:text-slate-100">
+                  v3 (APK Signature Scheme)
                 </strong>
                 , perataan{' '}
                 <strong className="font-medium text-slate-900 dark:text-slate-100">

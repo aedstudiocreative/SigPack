@@ -62,8 +62,16 @@ type StatusFilter = 'all' | 'pending' | 'signed' | 'error';
 
 function formatExistingStatus(status: ExistingSigStatus): string {
   switch (status) {
+    case 'signed_v1_v2_v3':
+      return 'Sudah v1 + v2 + v3';
+    case 'signed_v2_v3':
+      return 'Sudah v2 + v3';
+    case 'signed_v1_v3':
+      return 'Sudah v1 + v3';
     case 'signed_v1_v2':
       return 'Sudah v1 + v2';
+    case 'signed_v3':
+      return 'Sudah v3';
     case 'signed_v2':
       return 'Sudah v2';
     case 'signed_v1':
@@ -167,10 +175,14 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
     !isProcessingBatch &&
     Boolean(activeCert) &&
     items.some((i) => i.status === 'pending' || i.status === 'error') &&
-    (options.enableV1 || options.enableV2);
+    (options.enableV1 || options.enableV2 || options.enableV3);
 
   const schemeText =
-    [options.enableV1 ? 'v1' : null, options.enableV2 ? 'v2' : null]
+    [
+      options.enableV1 ? 'v1' : null,
+      options.enableV2 ? 'v2' : null,
+      options.enableV3 ? 'v3' : null,
+    ]
       .filter(Boolean)
       .join(' + ') || 'Tidak ada';
 

@@ -8,7 +8,17 @@ export type OutputMode = 'folder' | 'zip' | 'individual';
 
 export type QueueItemStatus = 'pending' | 'processing' | 'signed' | 'error';
 
-export type ExistingSigStatus = 'unknown' | 'signed_v1' | 'signed_v2' | 'signed_v1_v2' | 'unsigned' | 'invalid';
+export type ExistingSigStatus =
+  | 'unknown'
+  | 'signed_v1'
+  | 'signed_v2'
+  | 'signed_v3'
+  | 'signed_v1_v2'
+  | 'signed_v1_v3'
+  | 'signed_v2_v3'
+  | 'signed_v1_v2_v3'
+  | 'unsigned'
+  | 'invalid';
 
 export interface CertMetadata {
   id: string;
@@ -37,6 +47,7 @@ export interface CertMetadata {
 export interface SigningOptions {
   enableV1: boolean;
   enableV2: boolean;
+  enableV3: boolean;
   enableZipAlign: boolean;
   pageAlignSo: boolean;
   stripExistingSignatures: boolean;
@@ -64,12 +75,18 @@ export interface ApkInspectionSummary {
   v2Valid: boolean | null;
   v2AlgorithmNames: string[];
   v2Error?: string;
+  hasV3Signature: boolean;
+  v3Valid: boolean | null;
+  v3AlgorithmNames: string[];
+  v3MinSdkVersion?: number;
+  v3MaxSdkVersion?: number;
+  v3Error?: string;
   v1Error?: string;
   isAligned4: boolean;
   unalignedCount: number;
   unalignedSamples: string[];
   signerCerts: Array<{
-    scheme: 'v1' | 'v2';
+    scheme: 'v1' | 'v2' | 'v3';
     subjectCN: string;
     subjectOU: string;
     subjectO: string;
@@ -109,7 +126,7 @@ export interface ApkQueueItem {
   savedToFolder?: boolean;
   savedPath?: string;
   signedWithCertLabel?: string;
-  signedSchemes?: ('v1' | 'v2')[];
+  signedSchemes?: ('v1' | 'v2' | 'v3')[];
   alignedAfterSign?: boolean;
   durationMs?: number;
   errorMessage?: string;
@@ -124,7 +141,7 @@ export interface SigningHistoryEntry {
   outputFileName: string;
   certLabel: string;
   certFingerprint: string;
-  schemes: ('v1' | 'v2')[];
+  schemes: ('v1' | 'v2' | 'v3')[];
   outputMode: OutputMode;
   destinationLabel: string;
   outputSize: number;

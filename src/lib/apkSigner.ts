@@ -10,6 +10,8 @@ import {
 } from './format';
 import {
   APK_SIG_SCHEME_V2_ID,
+  APK_SIG_SCHEME_V3_ID,
+  ApkSigningBlockPair,
   buildApkSigningBlock,
   createStoredEntry,
   inflateEntryData,
@@ -21,11 +23,15 @@ import {
 } from './zipBinary';
 
 export const V2_SIG_ALGO_RSASSA_PKCS1_V1_5_SHA256 = 0x0103;
-export const CHUNK_SIZE_BYTES = 1048576; // 1 MB per APK Signature Scheme v2 spec
+export const CHUNK_SIZE_BYTES = 1048576; // 1 MB per APK Signature Scheme v2/v3 spec
+export const V3_MIN_SDK_VERSION = 28; // Android 9 (Pie), versi pertama yang mendukung v3
+export const V3_MAX_SDK_VERSION = 0x7fffffff;
+export const STRIPPING_PROTECTION_ATTR_ID = 0xbeeff00d;
 
 export interface SignApkOptions {
   enableV1: boolean;
   enableV2: boolean;
+  enableV3: boolean;
   enableZipAlign: boolean;
   pageAlignSo: boolean;
   stripExistingSignatures: boolean;
@@ -36,7 +42,7 @@ export interface SignApkOptions {
 export interface SignApkResult {
   signedBlob: Blob;
   outputSize: number;
-  schemes: ('v1' | 'v2')[];
+  schemes: ('v1' | 'v2' | 'v3')[];
   alignedCount: number;
   durationMs: number;
   entryCount: number;
@@ -130,7 +136,7 @@ function sanitizeSignatureBaseName(raw?: string): string {
 async function buildV1SignatureEntries(
   entries: ZipEntryRaw[],
   material: ActiveSigningMaterial,
-  includeV2Header: boolean,
+  apkSignedSchemes: number[],
   signatureBaseName: string,
   onProgress?: (pct: number, label: string) => void
 ): Promise<ZipEntryRaw[]> {
@@ -167,8 +173,8 @@ async function buildV1SignatureEntries(
     'Signature-Version: 1.0\r\n' +
     'Created-By: SigPack\r\n' +
     `SHA-256-Digest-Manifest: ${manifestDigestB64}\r\n`;
-  if (includeV2Header) {
-    sfText += 'X-Android-APK-Signed: 2\r\n';
+  if (apkSignedSchemes.length > 0) {
+    sfText += `X-Android-APK-Signed: ${apkSignedSchemes.join(', ')}\r\n`;
   }
   sfText += '\r\n';
 
@@ -207,39 +213,38 @@ async function buildV1SignatureEntries(
   ];
 }
 
-async function buildV2SigningBlock(
-  section1: Uint8Array,
-  section3: Uint8Array,
-  section4Eocd: Uint8Array,
-  material: ActiveSigningMaterial
-): Promise<Uint8Array> {
-  const topDigest = await computeApkV2ChunkedDigest(section1, section3, section4Eocd);
+function uint32LeBytes(value: number): Uint8Array {
+  const buf = new Uint8Array(4);
+  writeUint32LE(buf, 0, value);
+  return buf;
+}
 
-  // digests sequence: [(algoId, digest)]
-  const algoBuf = new Uint8Array(4);
-  writeUint32LE(algoBuf, 0, V2_SIG_ALGO_RSASSA_PKCS1_V1_5_SHA256);
+function buildDigestsAndCerts(
+  topDigest: Uint8Array,
+  material: ActiveSigningMaterial
+): { digestsSeq: Uint8Array; certsSeq: Uint8Array } {
+  const algoBuf = uint32LeBytes(V2_SIG_ALGO_RSASSA_PKCS1_V1_5_SHA256);
   const digestEntry = lengthPrefixed(concatBytes([algoBuf, lengthPrefixed(topDigest)]));
   const digestsSeq = lengthPrefixed(digestEntry);
 
-  // certificates sequence
   const certEntries = material.certificateChain.map((cert) =>
     lengthPrefixed(getCertificateDerBytes(cert))
   );
   const certsSeq = lengthPrefixed(concatBytes(certEntries));
 
-  // additional attributes (empty)
-  const addAttrsSeq = lengthPrefixed(new Uint8Array(0));
+  return { digestsSeq, certsSeq };
+}
 
-  const signedData = concatBytes([digestsSeq, certsSeq, addAttrsSeq]);
-
-  // Sign signedData using RSA PKCS#1 v1.5 SHA-256
+function signBlockSignedData(
+  signedData: Uint8Array,
+  material: ActiveSigningMaterial
+): { signaturesSeq: Uint8Array; pubKeySeq: Uint8Array } {
   const md = forge.md.sha256.create();
   md.update(bytesToBinaryString(signedData), 'raw');
   const sigBinary = material.privateKey.sign(md);
   const sigBytes = binaryStringToBytes(sigBinary);
 
-  const sigAlgoBuf = new Uint8Array(4);
-  writeUint32LE(sigAlgoBuf, 0, V2_SIG_ALGO_RSASSA_PKCS1_V1_5_SHA256);
+  const sigAlgoBuf = uint32LeBytes(V2_SIG_ALGO_RSASSA_PKCS1_V1_5_SHA256);
   const sigEntry = lengthPrefixed(concatBytes([sigAlgoBuf, lengthPrefixed(sigBytes)]));
   const signaturesSeq = lengthPrefixed(sigEntry);
 
@@ -248,17 +253,55 @@ async function buildV2SigningBlock(
   );
   const pubKeySeq = lengthPrefixed(pubKeyDer);
 
+  return { signaturesSeq, pubKeySeq };
+}
+
+function buildV2PairValue(
+  topDigest: Uint8Array,
+  material: ActiveSigningMaterial,
+  includeV3StrippingProtection: boolean
+): Uint8Array {
+  const { digestsSeq, certsSeq } = buildDigestsAndCerts(topDigest, material);
+
+  // Additional attribute: anti-stripping protection pointing to v3 when v3 is enabled
+  let addAttrsSeq: Uint8Array;
+  if (includeV3StrippingProtection) {
+    const stripAttr = lengthPrefixed(
+      concatBytes([uint32LeBytes(STRIPPING_PROTECTION_ATTR_ID), uint32LeBytes(3)])
+    );
+    addAttrsSeq = lengthPrefixed(stripAttr);
+  } else {
+    addAttrsSeq = lengthPrefixed(new Uint8Array(0));
+  }
+
+  const signedData = concatBytes([digestsSeq, certsSeq, addAttrsSeq]);
+  const { signaturesSeq, pubKeySeq } = signBlockSignedData(signedData, material);
+
   const signer = lengthPrefixed(
     concatBytes([lengthPrefixed(signedData), signaturesSeq, pubKeySeq])
   );
-  const signersSeq = lengthPrefixed(signer);
+  return lengthPrefixed(signer);
+}
 
-  return buildApkSigningBlock([
-    {
-      id: APK_SIG_SCHEME_V2_ID,
-      value: signersSeq,
-    },
-  ]);
+function buildV3PairValue(
+  topDigest: Uint8Array,
+  material: ActiveSigningMaterial,
+  minSdkVersion = V3_MIN_SDK_VERSION,
+  maxSdkVersion = V3_MAX_SDK_VERSION
+): Uint8Array {
+  const { digestsSeq, certsSeq } = buildDigestsAndCerts(topDigest, material);
+  const minSdkBuf = uint32LeBytes(minSdkVersion);
+  const maxSdkBuf = uint32LeBytes(maxSdkVersion);
+  const addAttrsSeq = lengthPrefixed(new Uint8Array(0));
+
+  // Per AOSP V3SchemeSigner: minSdkVersion & maxSdkVersion appear inside signedData AND right after it
+  const signedData = concatBytes([digestsSeq, certsSeq, minSdkBuf, maxSdkBuf, addAttrsSeq]);
+  const { signaturesSeq, pubKeySeq } = signBlockSignedData(signedData, material);
+
+  const signer = lengthPrefixed(
+    concatBytes([lengthPrefixed(signedData), minSdkBuf, maxSdkBuf, signaturesSeq, pubKeySeq])
+  );
+  return lengthPrefixed(signer);
 }
 
 export async function signApkFile(
@@ -266,8 +309,8 @@ export async function signApkFile(
   material: ActiveSigningMaterial,
   options: SignApkOptions
 ): Promise<SignApkResult> {
-  if (!options.enableV1 && !options.enableV2) {
-    throw new Error('Aktifkan minimal satu skema tanda tangan (v1 atau v2).');
+  if (!options.enableV1 && !options.enableV2 && !options.enableV3) {
+    throw new Error('Aktifkan minimal satu skema tanda tangan (v1, v2, atau v3).');
   }
 
   const start = performance.now();
@@ -285,17 +328,21 @@ export async function signApkFile(
     ? parsed.entries.filter((e) => !isV1SignatureFile(e.name))
     : [...parsed.entries];
 
-  const schemes: ('v1' | 'v2')[] = [];
+  const schemes: ('v1' | 'v2' | 'v3')[] = [];
 
   if (options.enableV1) {
     const sigBase = sanitizeSignatureBaseName(
       options.signatureBaseName || material.metadata.alias || 'AED'
     );
+    const apkSignedSchemes: number[] = [];
+    if (options.enableV2) apkSignedSchemes.push(2);
+    if (options.enableV3) apkSignedSchemes.push(3);
+
     report(12, `Membuat manifest tanda tangan v1 (${sigBase}.RSA)...`);
     const v1Entries = await buildV1SignatureEntries(
       baseEntries,
       material,
-      options.enableV2,
+      apkSignedSchemes,
       sigBase,
       report
     );
@@ -314,20 +361,35 @@ export async function signApkFile(
   });
 
   let finalBytes: Uint8Array;
-  if (options.enableV2) {
-    report(86, 'Membuat blok APK Signature Scheme v2...');
+  if (options.enableV2 || options.enableV3) {
+    const labelParts = [options.enableV2 ? 'v2' : null, options.enableV3 ? 'v3' : null].filter(Boolean);
+    report(84, `Membuat blok APK Signature Scheme ${labelParts.join(' & ')}...`);
     const section1 = writtenZip.bytes.subarray(0, writtenZip.cdOffset);
     const section3 = writtenZip.bytes.subarray(writtenZip.cdOffset, writtenZip.eocdOffset);
     const section4 = writtenZip.bytes.subarray(writtenZip.eocdOffset);
 
-    const signingBlock = await buildV2SigningBlock(
-      section1,
-      section3,
-      section4,
-      material
-    );
+    const topDigest = await computeApkV2ChunkedDigest(section1, section3, section4);
+    const pairs: ApkSigningBlockPair[] = [];
+
+    if (options.enableV2) {
+      pairs.push({
+        id: APK_SIG_SCHEME_V2_ID,
+        value: buildV2PairValue(topDigest, material, options.enableV3),
+      });
+      schemes.push('v2');
+    }
+
+    if (options.enableV3) {
+      report(92, 'Menambahkan blok APK Signature Scheme v3...');
+      pairs.push({
+        id: APK_SIG_SCHEME_V3_ID,
+        value: buildV3PairValue(topDigest, material),
+      });
+      schemes.push('v3');
+    }
+
+    const signingBlock = buildApkSigningBlock(pairs);
     finalBytes = insertApkSigningBlock(writtenZip, signingBlock);
-    schemes.push('v2');
   } else {
     finalBytes = writtenZip.bytes;
   }
@@ -378,7 +440,7 @@ export function createSampleApkFile(name = 'contoh-aplikasi-release.apk'): File 
   arscData.set([0x02, 0x00, 0x0c, 0x00, 0x32, 0x00, 0x00, 0x00]);
 
   const readmeBytes = encoder.encode(
-    'File APK contoh untuk pengujian pipeline penandatanganan v1/v2 & zipalign di SigPack.\n'
+    'File APK contoh untuk pengujian pipeline penandatanganan v1/v2/v3 & zipalign di SigPack.\n'
   );
   const iconBytes = new Uint8Array(128).fill(0x55);
 

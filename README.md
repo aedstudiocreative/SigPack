@@ -19,6 +19,7 @@ Aplikasi web dan Android lokal untuk menandatangani banyak file APK secara otoma
 - **Skema Tanda Tangan & Optimasi Asli**:
   - **Skema v1** (JAR Signature / PKCS#7 SHA256withRSA) untuk kompatibilitas Android 5+.
   - **Skema v2** (`APK Signature Scheme v2` / `APK Sig Block 42`) dengan digest chunked SHA-256 1 MB untuk Android 7–15+.
+  - **Skema v3** (`APK Signature Scheme v3` / `0xf05368c0`) untuk Android 9+ (API 28+) lengkap dengan proteksi anti-stripping pada v1 dan v2.
   - **Zipalign 4-byte** dan opsi **page-align 4 KB** untuk file library native `.so`.
   - Hapus tanda tangan lama (`META-INF/*` dan blok signature sebelumnya) secara otomatis sebelum menandatangani ulang.
 - **Opsi Penyimpanan Output Fleksibel**:
@@ -26,10 +27,10 @@ Aplikasi web dan Android lokal untuk menandatangani banyak file APK secara otoma
   - Kemas seluruh hasil ke dalam satu **arsip ZIP** terstruktur.
   - Unduh otomatis **satu per satu** per file APK.
   - Pola penamaan file dinamis dengan variabel `{name}`, `{date}`, dan `{time}`.
-- **Verifikasi & Inspeksi APK**: Periksa integritas tanda tangan v1 & v2, kecocokan digest SHA-256 & tanda tangan RSA, detail sertifikat penandatangan, status zipalign 4-byte, serta daftar isi arsip APK.
+- **Verifikasi & Inspeksi APK**: Periksa integritas tanda tangan v1, v2, dan v3, kecocokan digest SHA-256 & tanda tangan RSA, detail sertifikat penandatangan lengkap (`CN, OU, O, C`), status zipalign 4-byte, serta daftar isi arsip APK.
 - **Antarmuka Bersih & Responsif**:
   - **Mode Terang / Gelap** yang tersimpan otomatis.
-  - **Menu 3 garis** berisi navigasi, sakelar tema, **Tentang Aplikasi**, **Syarat dan Ketentuan**, **Kebijakan dan Privasi**, dan tombol **Keluar Aplikasi**.
+  - **Menu 3 garis** berisi sakelar tema, navigasi, **Tentang Aplikasi**, **Syarat dan Ketentuan**, dan **Kebijakan dan Privasi**.
   - **Dialog konfirmasi keluar** saat menekan tombol Kembali (baik di browser maupun di aplikasi Android native).
   - Tombol **Coba APK Contoh** untuk menguji seluruh alur penandatanganan dan verifikasi secara instan.
 
@@ -40,7 +41,8 @@ Aplikasi web dan Android lokal untuk menandatangani banyak file APK secara otoma
 ```text
 ├── .github/
 │   └── workflows/
-│       └── build-apk.yml          # Workflow GitHub Actions build & sign APK
+│       ├── build-apk.yml          # Workflow GitHub Actions build & sign APK
+│       └── deploy-pages.yml       # Workflow GitHub Actions deploy ke GitHub Pages
 ├── android-templates/
 │   └── MainActivity.java          # Activity Android dengan dialog konfirmasi keluar
 ├── src/
@@ -49,11 +51,11 @@ Aplikasi web dan Android lokal untuk menandatangani banyak file APK secara otoma
 │   │   ├── CertificatesView.tsx   # Impor/buat/ekspor sertifikat kustom & AED.RSA
 │   │   ├── ExitConfirmDialog.tsx  # Dialog konfirmasi keluar aplikasi
 │   │   ├── InfoModal.tsx          # Tentang Aplikasi, Syarat & Ketentuan, Privasi
-│   │   ├── OutputSettingsView.tsx # Tujuan folder/ZIP, nama file, skema v1/v2
+│   │   ├── OutputSettingsView.tsx # Tujuan folder/ZIP, nama file, skema v1/v2/v3
 │   │   └── VerifyApkView.tsx      # Verifikator tanda tangan & inspeksi ZIP/APK
 │   ├── lib/
-│   │   ├── apkSigner.ts           # Mesin signing v1 (JAR/PKCS#7) & v2 (binary block)
-│   │   ├── apkVerifier.ts         # Verifikator kriptografi v1/v2 & cek zipalign
+│   │   ├── apkSigner.ts           # Mesin signing v1 (JAR/PKCS#7), v2 & v3 (binary block)
+│   │   ├── apkVerifier.ts         # Verifikator kriptografi v1/v2/v3 & cek zipalign
 │   │   ├── certManager.ts         # Parser PKCS#12/PEM, generator RSA & default AED.RSA
 │   │   ├── format.ts              # Utilitas format ukuran, tanggal, CRC-32, SHA-256
 │   │   ├── storage.ts             # File System Access API, bundler ZIP & localStorage
@@ -142,13 +144,25 @@ keytool -importkeystore \
 
 ---
 
+## Deploy ke GitHub Pages
+
+Repositori ini sudah dilengkapi workflow **`.github/workflows/deploy-pages.yml`** dan dukungan `VITE_BASE_PATH` otomatis di `vite.config.ts` sehingga aplikasi web SigPack dapat dipublikasikan ke GitHub Pages tanpa konfigurasi manual yang rumit.
+
+1. Push proyek ini ke repositori GitHub Anda (branch `main` atau `master`).
+2. Buka **Settings → Pages** di repositori GitHub.
+3. Pada bagian **Build and deployment → Source**, pilih **GitHub Actions**.
+4. Buka tab **Actions** dan jalankan workflow **Deploy to GitHub Pages** (atau tunggu berjalan otomatis setelah push).
+5. Setelah selesai, aplikasi web langsung dapat diakses di URL GitHub Pages repositori Anda (`https://<username>.github.io/<nama-repo>/`).
+
+---
+
 ## Panduan Singkat Penggunaan
 
 1. **Siapkan Sertifikat**: Sertifikat default **`AED.RSA`** (`CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID`) langsung aktif. Jika ingin memakai sertifikat sendiri, buka menu **Sertifikat Kustom**.
-2. **Atur Tujuan Penyimpanan**: Buka **Pengaturan Output** untuk memilih simpan langsung ke folder lokal, arsip ZIP, atau unduhan per file, serta mengatur pola nama file dan skema tanda tangan (`v1`, `v2`, `zipalign`).
+2. **Atur Tujuan Penyimpanan**: Buka **Pengaturan Output** untuk memilih simpan langsung ke folder lokal, arsip ZIP, atau unduhan per file, serta mengatur pola nama file dan skema tanda tangan (`v1`, `v2`, `v3`, `zipalign`).
 3. **Tambahkan File APK**: Di menu **Antrean Batch**, seret dan lepas file `.apk`, pilih folder berisi APK, atau klik **Coba APK Contoh** untuk menguji alur.
 4. **Jalankan Penandatanganan**: Klik **Tandatangani Semua** dan pantau progres hingga selesai.
-5. **Verifikasi Hasil**: Klik ikon perisai pada baris APK atau buka menu **Verifikasi APK** untuk memastikan tanda tangan v1, v2, dan zipalign valid.
+5. **Verifikasi Hasil**: Klik ikon perisai pada baris APK atau buka menu **Verifikasi APK** untuk memastikan tanda tangan v1, v2, v3, dan zipalign valid.
 
 ---
 

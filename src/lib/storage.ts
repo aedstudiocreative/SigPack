@@ -14,6 +14,7 @@ const STORAGE_THEME_KEY = 'sigpack_theme_v1';
 export const DEFAULT_SIGNING_OPTIONS: SigningOptions = {
   enableV1: true,
   enableV2: true,
+  enableV3: true,
   enableZipAlign: true,
   pageAlignSo: true,
   stripExistingSignatures: true,
