@@ -32,13 +32,17 @@ import {
 } from './lib/certManager';
 import { createSampleApkFile, signApkFile } from './lib/apkSigner';
 import { quickInspectApkForQueue } from './lib/apkVerifier';
-import { generateId, resolveOutputFilename } from './lib/format';
+import { ensureSigPackFolderName, generateId, resolveOutputFilename } from './lib/format';
 import {
+  clearNativeOutputFolder,
   downloadSignedBatchAsZip,
   isNativeAndroidApp,
+  isNativeFolderPickerSupported,
+  loadSavedNativeOutputFolderHandle,
   loadSigningHistory,
   loadSigningOptions,
   loadThemeMode,
+  pickNativeInputApkFolder,
   pickOutputDirectory,
   saveSigningHistory,
   saveSigningOptions,
@@ -87,7 +91,9 @@ export default function App() {
   const [options, setOptions] = useState<SigningOptions>(() => loadSigningOptions());
   const [history, setHistory] = useState<SigningHistoryEntry[]>(() => loadSigningHistory());
 
-  const [outputDirHandle, setOutputDirHandle] = useState<DirHandleLike | null>(null);
+  const [outputDirHandle, setOutputDirHandle] = useState<DirHandleLike | null>(() =>
+    loadSavedNativeOutputFolderHandle()
+  );
   const [folderPickerError, setFolderPickerError] = useState<string | null>(null);
 
   const [isProcessingBatch, setIsProcessingBatch] = useState(false);
@@ -360,7 +366,26 @@ export default function App() {
     }
   }, [showToast]);
 
+  const handlePickInputApkFolder = useCallback(async () => {
+    if (!isNativeFolderPickerSupported()) return;
+    const res = await pickNativeInputApkFolder();
+    if (res.cancelled) return;
+    if (res.files.length > 0) {
+      await handleAddFiles(res.files);
+    } else if (res.error) {
+      showToast('error', res.error);
+    } else {
+      showToast(
+        'info',
+        res.folderName
+          ? `Tidak ditemukan file .apk di dalam folder "${res.folderName}".`
+          : 'Tidak ditemukan file .apk di folder yang dipilih.'
+      );
+    }
+  }, [handleAddFiles, showToast]);
+
   const handleClearOutputFolder = useCallback(() => {
+    clearNativeOutputFolder();
     setOutputDirHandle(null);
     setFolderPickerError(null);
   }, []);
@@ -583,11 +608,12 @@ export default function App() {
         let savedPath: string | undefined;
         let destinationLabel = 'Memori Browser (siap diunduh)';
 
+        const taggedFolder = ensureSigPackFolderName(options.zipFolderName || 'SigPack');
         if (options.outputMode === 'folder' && activeDir) {
           try {
             savedPath = await writeBlobToDirectory(
               activeDir,
-              options.zipFolderName || null,
+              options.zipFolderName ? taggedFolder : null,
               outName,
               result.signedBlob,
               options.overwriteExisting
@@ -606,7 +632,7 @@ export default function App() {
             const dlRes = await triggerBlobDownload(
               result.signedBlob,
               outName,
-              options.zipFolderName || 'SigPack'
+              taggedFolder
             );
             if (dlRes.isNative && dlRes.savedPath) {
               savedToFolder = true;
@@ -622,9 +648,7 @@ export default function App() {
             );
           }
         } else if (options.outputMode === 'zip') {
-          destinationLabel = options.zipFolderName
-            ? `ZIP / ${options.zipFolderName}`
-            : 'Arsip ZIP';
+          destinationLabel = `ZIP / ${taggedFolder}`;
         }
 
         const updatedItem: ApkQueueItem = {
@@ -721,7 +745,7 @@ export default function App() {
               ? ` dan tersimpan di ${zipSavedPath}`
               : ' dan diunduh sebagai arsip ZIP'
             : isNativeAndroidApp()
-              ? ` ke folder Download/${options.zipFolderName || 'SigPack'}`
+              ? ` ke folder Download/${ensureSigPackFolderName(options.zipFolderName || 'SigPack')}`
               : '';
       showToast('success', `${successCount} APK berhasil ditandatangani${destMsg}.`);
     }
@@ -1075,6 +1099,7 @@ export default function App() {
               onDownloadAllZip={handleDownloadAllZip}
               onSaveAllToFolder={handleSaveAllToFolder}
               onPickOutputFolder={handlePickOutputFolder}
+              onPickInputApkFolder={handlePickInputApkFolder}
               onInspectItem={handleInspectItem}
               onNavigateToCertificates={() => setActiveTab('certificates')}
               onNavigateToOutput={() => setActiveTab('output')}

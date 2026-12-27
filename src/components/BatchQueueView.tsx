@@ -26,13 +26,18 @@ import {
   SigningOptions,
 } from '../types';
 import {
+  ensureSigPackFolderName,
   formatBytes,
   formatDateTimeID,
   formatDuration,
   resolveOutputFilename,
   shortFingerprint,
 } from '../lib/format';
-import { isDirectoryPickerSupported, isRunningInIframe } from '../lib/storage';
+import {
+  isDirectoryPickerSupported,
+  isNativeFolderPickerSupported,
+  isRunningInIframe,
+} from '../lib/storage';
 
 interface BatchQueueViewProps {
   items: ApkQueueItem[];
@@ -52,6 +57,7 @@ interface BatchQueueViewProps {
   onDownloadAllZip: () => void;
   onSaveAllToFolder: () => void;
   onPickOutputFolder: () => void;
+  onPickInputApkFolder: () => void;
   onInspectItem: (item: ApkQueueItem) => void;
   onNavigateToCertificates: () => void;
   onNavigateToOutput: () => void;
@@ -95,8 +101,8 @@ function getOutputModeLabel(
       : 'Folder lokal (belum dipilih)';
   }
   if (options.outputMode === 'zip') {
-    const sub = options.zipFolderName ? `${options.zipFolderName}/` : '';
-    return `Arsip ZIP (${sub})`;
+    const sub = ensureSigPackFolderName(options.zipFolderName);
+    return `Arsip ZIP (${sub}/)`;
   }
   return 'Unduh otomatis per file';
 }
@@ -119,6 +125,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
   onDownloadAllZip,
   onSaveAllToFolder,
   onPickOutputFolder,
+  onPickInputApkFolder,
   onInspectItem,
   onNavigateToCertificates,
   onNavigateToOutput,
@@ -394,7 +401,13 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => folderInputRef.current?.click()}
+            onClick={() => {
+              if (isNativeFolderPickerSupported()) {
+                onPickInputApkFolder();
+              } else {
+                folderInputRef.current?.click();
+              }
+            }}
             className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FolderInput className="w-3.5 h-3.5" />

@@ -114,15 +114,16 @@ Workflow `.github/workflows/build-apk.yml` menjalankan tahapan berikut:
 
 1. Menyiapkan Node.js 22, Java 21 (Temurin), dan Android SDK Platform 35 / Build Tools 35.0.0.
 2. Membangun bundel produksi Vite (`npm run build`).
-3. Menyiapkan proyek Android menggunakan Capacitor 7, menghasilkan seluruh ukuran icon adaptif (`ic_launcher`, `ic_launcher_round`, `ic_launcher_foreground`) dan splash screen portrait/landscape via `scripts/generate-android-assets.mjs`, serta menyalin `android-templates/MainActivity.java` yang sudah dilengkapi dialog konfirmasi keluar native (`AlertDialog` melalui `OnBackPressedDispatcher`).
-4. Menyiapkan keystore PKCS#12 bertanda **`AED.RSA`** (`CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID`).
-5. Menjalankan `./gradlew assembleRelease`.
-6. Melakukan perataan **`zipalign -p -f 4`**, menandatangani APK dengan **`apksigner`** (skema **v1 + v2 + v3**), serta memverifikasi sertifikat hasil build dengan `apksigner verify --verbose --print-certs`.
-7. Mengunggah file APK bertanda tangan ke Artifacts selama 30 hari.
+3. Menyiapkan proyek Android menggunakan Capacitor 7, menghasilkan seluruh ukuran icon adaptif (`ic_launcher`, `ic_launcher_round`, `ic_launcher_foreground`) dan splash screen portrait/landscape via `scripts/generate-android-assets.mjs`, serta menyalin `android-templates/MainActivity.java` yang sudah dilengkapi pemilih folder native Android (`ACTION_OPEN_DOCUMENT_TREE`), penyimpanan chunked ke folder pilihan/Download, dan dialog konfirmasi keluar native (`AlertDialog` melalui `OnBackPressedDispatcher`).
+4. Menaikkan **`versionCode`** (`100 + github.run_number`) dan **`versionName`** (`1.0.<run_number>`) secara otomatis pada `android/app/build.gradle` dengan `applicationId` tetap (`com.aedstudiocreative.sigpack`).
+5. Menyiapkan keystore PKCS#12 bertanda **`AED.RSA`** (`CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID`). Jika GitHub Secrets belum diisi, keystore default otomatis disimpan ke **GitHub Actions Cache** agar build berikutnya tetap memakai tanda tangan yang sama sehingga **APK dapat langsung di-update tanpa menghapus versi lama**.
+6. Menjalankan `./gradlew assembleRelease`.
+7. Melakukan perataan **`zipalign -p -f 4`**, menandatangani APK dengan **`apksigner`** (skema **v1 + v2 + v3**), serta memverifikasi sertifikat hasil build dengan `apksigner verify --verbose --print-certs`.
+8. Mengunggah file APK bertanda tangan (`SigPack-v1.0.<run_number>-AED-signed.apk`) ke Artifacts selama 30 hari.
 
-### Menggunakan Keystore Permanen (Opsional)
+### Menggunakan Keystore Permanen (Sangat Disarankan)
 
-Secara default, jika GitHub Secrets belum diatur, workflow akan membuat keystore PKCS#12 `AED.RSA` baru pada setiap run. Agar pembaruan aplikasi di masa mendatang selalu memiliki fingerprint sertifikat yang sama, tambahkan secrets berikut di **Settings → Secrets and variables → Actions**:
+Agar tanda tangan aplikasi tetap permanen meskipun cache GitHub Actions kedaluwarsa (sehingga update tanpa uninstall selalu berhasil selamanya), tambahkan secrets berikut di **Settings → Secrets and variables → Actions**:
 
 | Nama Secret | Keterangan |
 | --- | --- |

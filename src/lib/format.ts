@@ -43,6 +43,33 @@ export function sanitizeBaseName(fileName: string): string {
   return fileName.replace(/\.apk$/i, '').replace(/[^\w.\- ()]/g, '_').trim() || 'app';
 }
 
+export function ensureSigPackFileName(
+  fileName: string,
+  requiredExt: string
+): string {
+  const ext = requiredExt.startsWith('.') ? requiredExt : `.${requiredExt}`;
+  const cleaned = fileName.replace(/[\\/:*?"<>|]/g, '_').trim();
+  const baseName = cleaned.toLowerCase().endsWith(ext.toLowerCase())
+    ? cleaned.slice(0, -ext.length).trim()
+    : cleaned;
+  const safeBase = baseName || 'output';
+  const tagged = safeBase.toLowerCase().includes('sigpack')
+    ? safeBase
+    : `${safeBase}-SigPack`;
+  return `${tagged}${ext}`;
+}
+
+export function ensureSigPackFolderName(folderName: string): string {
+  const cleaned = (folderName || '')
+    .replace(/[\\/:*?"<>|]/g, '')
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+  if (!cleaned) return 'SigPack';
+  return cleaned.toLowerCase().includes('sigpack')
+    ? cleaned
+    : `SigPack-${cleaned}`;
+}
+
 export function resolveOutputFilename(
   originalName: string,
   pattern: string,
@@ -57,18 +84,15 @@ export function resolveOutputFilename(
   const dateStr = `${yyyy}${mm}${dd}`;
   const timeStr = `${hh}${min}`;
 
-  let result = (pattern || '{name}-signed.apk')
+  let result = (pattern || '{name}-SigPack-signed.apk')
     .replaceAll('{name}', base)
     .replaceAll('{date}', dateStr)
     .replaceAll('{time}', timeStr)
     .replace(/[\\/:*?"<>|]/g, '_')
     .trim();
 
-  if (!result) result = `${base}-signed.apk`;
-  if (!result.toLowerCase().endsWith('.apk')) {
-    result += '.apk';
-  }
-  return result;
+  if (!result) result = `${base}-SigPack-signed.apk`;
+  return ensureSigPackFileName(result, '.apk');
 }
 
 export function bytesToBinaryString(bytes: Uint8Array): string {

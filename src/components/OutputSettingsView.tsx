@@ -7,8 +7,8 @@ import {
   Info,
 } from 'lucide-react';
 import { DirHandleLike, OutputMode, SigningOptions } from '../types';
-import { resolveOutputFilename } from '../lib/format';
-import { isDirectoryPickerSupported, isRunningInIframe } from '../lib/storage';
+import { ensureSigPackFileName, ensureSigPackFolderName, resolveOutputFilename } from '../lib/format';
+import { isDirectoryPickerSupported, isNativeFolderPickerSupported, isRunningInIframe } from '../lib/storage';
 
 interface OutputSettingsViewProps {
   options: SigningOptions;
@@ -20,10 +20,10 @@ interface OutputSettingsViewProps {
 }
 
 const FILENAME_PRESETS = [
-  { label: 'Default (-signed)', pattern: '{name}-signed.apk' },
-  { label: 'Rilis (-release)', pattern: '{name}-release.apk' },
-  { label: 'Dengan tanggal', pattern: '{name}-{date}.apk' },
-  { label: 'Nama asli', pattern: '{name}.apk' },
+  { label: 'Default (-SigPack-signed)', pattern: '{name}-SigPack-signed.apk' },
+  { label: 'Rilis (-SigPack-release)', pattern: '{name}-SigPack-release.apk' },
+  { label: 'Dengan tanggal', pattern: '{name}-SigPack-{date}.apk' },
+  { label: 'Nama asli + SigPack', pattern: '{name}-SigPack.apk' },
 ];
 
 export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
@@ -35,8 +35,11 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
   onClearOutputFolder,
 }) => {
   const previewName = resolveOutputFilename('aplikasi-toko.apk', options.filenamePattern);
+  const previewFolder = ensureSigPackFolderName(options.zipFolderName);
+  const previewZip = ensureSigPackFileName(options.zipArchiveName || 'SigPack-hasil-signing-apk.zip', '.zip');
   const inIframe = isRunningInIframe();
   const fsSupported = isDirectoryPickerSupported();
+  const isNativeSaf = isNativeFolderPickerSupported();
 
   const appendToken = (token: string) => {
     const base = options.filenamePattern.replace(/\.apk$/i, '');
@@ -160,16 +163,21 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
 
             <div>
               <label htmlFor="folder-sub" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Subfolder Output (Opsional)
+                Subfolder Output (otomatis memuat tulisan SigPack)
               </label>
               <input
                 id="folder-sub"
                 type="text"
                 value={options.zipFolderName}
                 onChange={(e) => onUpdateOptions({ zipFolderName: e.target.value })}
-                placeholder="Kosongkan untuk simpan langsung di folder utama"
+                placeholder="SigPack-apk-ditandatangani"
                 className="w-full sm:w-80 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:border-teal-600 focus:outline-none"
               />
+              {options.zipFolderName.trim() && (
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Nama folder akhir: <span className="font-mono text-teal-800 dark:text-teal-300">{previewFolder}</span>
+                </p>
+              )}
             </div>
 
             <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
@@ -182,7 +190,7 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
               <span>Timpa file jika nama file sudah ada di folder tujuan</span>
             </label>
 
-            {(folderPickerError || !fsSupported || inIframe) && (
+            {(folderPickerError || (!fsSupported && !isNativeSaf) || inIframe) && (
               <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-md px-3.5 py-2.5">
                 <Info className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400 mt-0.5" />
                 <span className="leading-relaxed">
@@ -207,9 +215,12 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
                 type="text"
                 value={options.zipArchiveName}
                 onChange={(e) => onUpdateOptions({ zipArchiveName: e.target.value })}
-                placeholder="hasil-signing-apk.zip"
+                placeholder="SigPack-hasil-signing-apk.zip"
                 className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:border-teal-600 focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                File akhir: <span className="font-mono text-teal-800 dark:text-teal-300">{previewZip}</span>
+              </p>
             </div>
             <div>
               <label htmlFor="zip-folder" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -220,9 +231,12 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
                 type="text"
                 value={options.zipFolderName}
                 onChange={(e) => onUpdateOptions({ zipFolderName: e.target.value })}
-                placeholder="apk-ditandatangani"
+                placeholder="SigPack-apk-ditandatangani"
                 className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:border-teal-600 focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Folder akhir: <span className="font-mono text-teal-800 dark:text-teal-300">{previewFolder}/</span>
+              </p>
             </div>
           </div>
         )}
@@ -283,6 +297,7 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
             <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
               Pratinjau: <span className="font-mono text-slate-900 dark:text-slate-100">aplikasi-toko.apk</span> →{' '}
               <span className="font-mono font-medium text-teal-800 dark:text-teal-300">{previewName}</span>
+              <span className="ml-1.5 text-slate-400 dark:text-slate-500">(label SigPack ditambahkan otomatis)</span>
             </p>
           </div>
         </div>

@@ -43,7 +43,6 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
-          # Find available sdkmanager binary on runner
           SDKMANAGER=""
           if command -v sdkmanager >/dev/null 2>&1; then
             SDKMANAGER="$(command -v sdkmanager)"
@@ -89,10 +88,9 @@ jobs:
             npx cap add android
           fi
 
-          # Explicitly point Gradle to the runner's Android SDK
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
-          # Ensure legacy storage permission exists for Android 5-9 (Android 10+ uses MediaStore without permission)
+          # Ensure legacy storage permission exists for Android 5-9 (Android 10+ uses MediaStore/SAF)
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ] && ! grep -q "WRITE_EXTERNAL_STORAGE" "$MANIFEST"; then
             sed -i 's|</manifest>|    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n</manifest>|' "$MANIFEST"
@@ -103,6 +101,41 @@ jobs:
           node scripts/generate-android-assets.mjs
           npx cap sync android
 
+      - name: Auto-increment APK versionCode & versionName for in-place updates
+        shell: bash
+        run: |
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$((100 + RUN_NUM))
+          VERSION_NAME="1.0.${RUN_NUM}"
+          echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+
+          GRADLE_FILE="android/app/build.gradle"
+          if [ -f "$GRADLE_FILE" ]; then
+            VC="$VERSION_CODE" VN="$VERSION_NAME" GF="$GRADLE_FILE" node -e '
+              const fs = require("fs");
+              const p = process.env.GF;
+              const vc = process.env.VC;
+              const vn = process.env.VN;
+              let content = fs.readFileSync(p, "utf8");
+              content = content.replace(/versionCode\s*=?\s*\d+/, "versionCode " + vc);
+              content = content.replace(/versionName\s*=?\s*[\x27"][^\x27"]*[\x27"]/, "versionName \"" + vn + "\"");
+              fs.writeFileSync(p, content);
+            '
+            echo "=== Versi APK Diperbarui (Update Tanpa Uninstall) ==="
+            grep -E "applicationId|versionCode|versionName" "$GRADLE_FILE" || true
+          else
+            echo "android/app/build.gradle tidak ditemukan!"
+            exit 1
+          fi
+
+      - name: Restore cached default AED.RSA keystore (keeps same signature across builds)
+        id: keystore-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.sigpack-keystore
+          key: sigpack-default-aed-keystore-v1
+
       - name: Prepare AED.RSA signing keystore
         shell: bash
         env:
@@ -112,17 +145,29 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_PATH="$GITHUB_WORKSPACE/android/app/aed-release.keystore"
+          CACHE_DIR="$GITHUB_WORKSPACE/.sigpack-keystore"
+          CACHED_KEYSTORE="$CACHE_DIR/aed-release.keystore"
+          DEFAULT_PASS="aedstudiocreative2026"
+
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "Menggunakan keystore dari GitHub Secrets..."
+            echo "Menggunakan keystore permanen dari GitHub Secrets..."
             echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
             echo "SIGN_STORE_PASS=${KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
             echo "SIGN_KEY_ALIAS=${KEY_ALIAS:-AED}" >> "$GITHUB_ENV"
             echo "SIGN_KEY_PASS=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" >> "$GITHUB_ENV"
+            echo "NEED_SAVE_KEYSTORE_CACHE=false" >> "$GITHUB_ENV"
+          elif [ -f "$CACHED_KEYSTORE" ]; then
+            echo "Memulihkan keystore AED.RSA yang sama dari cache agar APK bisa langsung di-update tanpa hapus aplikasi lama..."
+            cp "$CACHED_KEYSTORE" "$KEYSTORE_PATH"
+            echo "SIGN_STORE_PASS=$DEFAULT_PASS" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_ALIAS=AED" >> "$GITHUB_ENV"
+            echo "SIGN_KEY_PASS=$DEFAULT_PASS" >> "$GITHUB_ENV"
+            echo "NEED_SAVE_KEYSTORE_CACHE=false" >> "$GITHUB_ENV"
           else
-            echo "Membuat keystore PKCS#12 default AED.RSA..."
-            DEFAULT_PASS="aedstudiocreative2026"
+            echo "Membuat keystore PKCS#12 default AED.RSA pertama kali..."
+            mkdir -p "$CACHE_DIR"
             keytool -genkeypair -v \
-              -keystore "$KEYSTORE_PATH" \
+              -keystore "$CACHED_KEYSTORE" \
               -storetype PKCS12 \
               -alias AED \
               -keyalg RSA \
@@ -131,11 +176,21 @@ jobs:
               -storepass "$DEFAULT_PASS" \
               -keypass "$DEFAULT_PASS" \
               -dname "CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID"
+            cp "$CACHED_KEYSTORE" "$KEYSTORE_PATH"
             echo "SIGN_STORE_PASS=$DEFAULT_PASS" >> "$GITHUB_ENV"
             echo "SIGN_KEY_ALIAS=AED" >> "$GITHUB_ENV"
             echo "SIGN_KEY_PASS=$DEFAULT_PASS" >> "$GITHUB_ENV"
+            echo "NEED_SAVE_KEYSTORE_CACHE=true" >> "$GITHUB_ENV"
+            echo "::warning::Disarankan menyimpan keystore Anda ke GitHub Secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) agar tanda tangan tetap permanen meskipun cache GitHub kedaluwarsa."
           fi
           echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Save default AED.RSA keystore to cache
+        if: ${{ env.NEED_SAVE_KEYSTORE_CACHE == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.sigpack-keystore
+          key: sigpack-default-aed-keystore-v1
 
       - name: Build release APK with Gradle
         working-directory: android
@@ -162,7 +217,7 @@ jobs:
 
           mkdir -p dist-apk
           ALIGNED_APK="dist-apk/SigPack-aligned.apk"
-          SIGNED_APK="dist-apk/SigPack-AED-signed.apk"
+          SIGNED_APK="dist-apk/SigPack-v${APP_VERSION_NAME}-AED-signed.apk"
 
           "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS_DIR/apksigner" sign \
@@ -180,10 +235,11 @@ jobs:
 
           echo "=== Verifikasi Sertifikat APK ==="
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$SIGNED_APK"
+          echo "SIGNED_APK_PATH=$SIGNED_APK" >> "$GITHUB_ENV"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: SigPack-AED-signed-apk
-          path: dist-apk/SigPack-AED-signed.apk
+          path: ${{ env.SIGNED_APK_PATH }}
           retention-days: 30
