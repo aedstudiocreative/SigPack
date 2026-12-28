@@ -1,6 +1,6 @@
 import forge from 'node-forge';
 import { CertMetadata } from '../types';
-import { binaryStringToBytes, bytesToBinaryString, bytesToHexColon, generateId } from './format';
+import { binaryStringToBytes, bytesToBase64, bytesToBinaryString, bytesToHexColon, generateId } from './format';
 
 export interface ActiveSigningMaterial {
   metadata: CertMetadata;
@@ -28,6 +28,7 @@ export interface GenerateCertParams {
   validityYears: number;
   keyBits: 2048 | 3072 | 4096;
   label?: string;
+  alias?: string;
 }
 
 function getFieldValue(attrs: forge.pki.CertificateField[], shortName: string): string {
@@ -385,10 +386,14 @@ export async function generateSelfSignedCertificate(
   cert.sign(keys.privateKey, forge.md.sha256.create());
 
   const cn = params.commonName.trim() || 'Sertifikat Kustom';
+  const resolvedAlias =
+    params.alias?.trim() ||
+    cn.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') ||
+    'sigpack-key';
   const metadata = buildCertMetadata(cert, {
     label: params.label?.trim() || cn,
     source: 'generated',
-    alias: cn.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'sigpack-key',
+    alias: resolvedAlias,
     chainLength: 1,
   });
 
@@ -400,11 +405,18 @@ export async function generateSelfSignedCertificate(
   };
 }
 
-export function exportMaterialToPkcs12Blob(
+export interface Pkcs12Base64Export {
+  blob: Blob;
+  base64: string;
+  bytesLength: number;
+  alias: string;
+}
+
+export function exportMaterialToPkcs12Base64(
   material: ActiveSigningMaterial,
   password: string,
   alias?: string
-): Blob {
+): Pkcs12Base64Export {
   const friendlyName =
     alias?.trim() || material.metadata.alias || material.metadata.subjectCN || 'release-key';
   const p12Asn1 = forge.pkcs12.toPkcs12Asn1(
@@ -421,7 +433,31 @@ export function exportMaterialToPkcs12Blob(
   const bytes = binaryStringToBytes(der);
   const ab = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(ab).set(bytes);
-  return new Blob([ab], { type: 'application/x-pkcs12' });
+  return {
+    blob: new Blob([ab], { type: 'application/x-pkcs12' }),
+    base64: bytesToBase64(bytes),
+    bytesLength: bytes.byteLength,
+    alias: friendlyName,
+  };
+}
+
+export function exportMaterialToPkcs12Blob(
+  material: ActiveSigningMaterial,
+  password: string,
+  alias?: string
+): Blob {
+  return exportMaterialToPkcs12Base64(material, password, alias).blob;
+}
+
+export async function convertFileToSingleLineBase64(
+  file: File
+): Promise<{ base64: string; bytesLength: number }> {
+  const ab = await file.arrayBuffer();
+  const bytes = new Uint8Array(ab);
+  return {
+    base64: bytesToBase64(bytes),
+    bytesLength: bytes.byteLength,
+  };
 }
 
 export function exportMaterialToPemFiles(material: ActiveSigningMaterial): {

@@ -132,6 +132,8 @@ Agar tanda tangan aplikasi tetap permanen meskipun cache GitHub Actions kedaluwa
 | `KEY_ALIAS` | Alias kunci di dalam keystore (default: `AED`) |
 | `KEY_PASSWORD` | Kata sandi private key (default mengikuti `KEYSTORE_PASSWORD`) |
 
+> Anda juga dapat membuat atau mengonversi file `.p12` menjadi **`KEYSTORE_BASE64.txt`** satu baris murni langsung dari aplikasi melalui menu **Sertifikat Kustom → Base64** (atau tombol **Ekspor → Unduh KEYSTORE_BASE64.txt** pada sertifikat aktif).
+
 ### Konversi Keystore `.jks` ke `.p12`
 
 Jika Anda memiliki keystore Java lama berformat `.jks`, konversikan terlebih dahulu ke `.p12` menggunakan `keytool`:
