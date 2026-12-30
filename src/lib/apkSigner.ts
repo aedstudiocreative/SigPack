@@ -8,6 +8,7 @@ import {
   sha256Bytes,
   writeUint32LE,
 } from './format';
+import { patchAndroidManifestTargetSdk } from './axmlPatcher';
 import {
   APK_SIG_SCHEME_V2_ID,
   APK_SIG_SCHEME_V3_ID,
@@ -18,6 +19,7 @@ import {
   insertApkSigningBlock,
   isV1SignatureFile,
   parseApkZip,
+  replaceEntryData,
   writeAlignedApkZip,
   ZipEntryRaw,
 } from './zipBinary';
@@ -35,6 +37,8 @@ export interface SignApkOptions {
   enableZipAlign: boolean;
   pageAlignSo: boolean;
   stripExistingSignatures: boolean;
+  updateTargetSdk?: boolean;
+  targetSdkVersion?: number;
   signatureBaseName?: string;
   onProgress?: (progress: number, stageLabel: string) => void;
 }
@@ -48,6 +52,9 @@ export interface SignApkResult {
   entryCount: number;
   hasManifest: boolean;
   dexCount: number;
+  targetSdkBefore?: number;
+  targetSdkAfter?: number;
+  targetSdkUpdated?: boolean;
 }
 
 const utf8Encoder = new TextEncoder();
@@ -328,6 +335,28 @@ export async function signApkFile(
     ? parsed.entries.filter((e) => !isV1SignatureFile(e.name))
     : [...parsed.entries];
 
+  let targetSdkBefore: number | undefined;
+  let targetSdkAfter: number | undefined;
+  let targetSdkUpdated = false;
+
+  if (options.updateTargetSdk && options.targetSdkVersion && options.targetSdkVersion >= 24) {
+    const manifestIdx = baseEntries.findIndex((e) => e.name === 'AndroidManifest.xml');
+    if (manifestIdx >= 0) {
+      report(9, `Memperbarui SDK Target di AndroidManifest.xml (API ${options.targetSdkVersion})...`);
+      const manifestRaw = await inflateEntryData(baseEntries[manifestIdx]);
+      const patchRes = patchAndroidManifestTargetSdk(manifestRaw, options.targetSdkVersion);
+      targetSdkBefore = patchRes.previousTargetSdk;
+      targetSdkAfter = patchRes.newTargetSdk;
+      if (patchRes.changed) {
+        baseEntries[manifestIdx] = await replaceEntryData(
+          baseEntries[manifestIdx],
+          patchRes.bytes
+        );
+        targetSdkUpdated = true;
+      }
+    }
+  }
+
   const schemes: ('v1' | 'v2' | 'v3')[] = [];
 
   if (options.enableV1) {
@@ -412,6 +441,9 @@ export async function signApkFile(
     entryCount: baseEntries.length,
     hasManifest,
     dexCount,
+    targetSdkBefore,
+    targetSdkAfter,
+    targetSdkUpdated,
   };
 }
 

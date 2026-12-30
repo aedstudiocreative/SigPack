@@ -52,6 +52,8 @@ export interface SigningOptions {
   pageAlignSo: boolean;
   stripExistingSignatures: boolean;
   overwriteExisting: boolean;
+  updateTargetSdk: boolean;
+  targetSdkVersion: number;
   signatureBaseName: string;
   filenamePattern: string;
   zipFolderName: string;
@@ -68,6 +70,9 @@ export interface ApkInspectionSummary {
   hasResourcesArsc: boolean;
   dexCount: number;
   abis: string[];
+  minSdkVersion?: number;
+  targetSdkVersion?: number;
+  compileSdkVersion?: number;
   hasV1Signature: boolean;
   v1Valid: boolean | null;
   v1SignatureFiles: string[];

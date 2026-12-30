@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ApkInspectionSummary } from '../types';
 import { inspectAndVerifyApk } from '../lib/apkVerifier';
+import { formatAndroidApiLabel } from '../lib/axmlPatcher';
 import { formatBytes, formatDateID } from '../lib/format';
 
 interface VerifyApkViewProps {
@@ -157,8 +158,16 @@ export const VerifyApkView: React.FC<VerifyApkViewProps> = ({
                 </p>
               </div>
             </div>
-            <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-              {formatBytes(result.fileSize)} · {result.totalEntries} entri
+            <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0 text-left sm:text-right space-y-0.5">
+              <div>
+                {formatBytes(result.fileSize)} · {result.totalEntries} entri
+              </div>
+              {(result.targetSdkVersion || result.minSdkVersion) && (
+                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  Target: {formatAndroidApiLabel(result.targetSdkVersion)}
+                  {result.minSdkVersion ? ` · Min: API ${result.minSdkVersion}` : ''}
+                </div>
+              )}
             </div>
           </div>
 

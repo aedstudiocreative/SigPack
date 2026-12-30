@@ -20,6 +20,8 @@ export const DEFAULT_SIGNING_OPTIONS: SigningOptions = {
   pageAlignSo: true,
   stripExistingSignatures: true,
   overwriteExisting: true,
+  updateTargetSdk: false,
+  targetSdkVersion: 36,
   signatureBaseName: 'AED',
   filenamePattern: '{name}-SigPack-signed.apk',
   zipFolderName: 'SigPack-apk-ditandatangani',

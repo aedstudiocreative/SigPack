@@ -1,6 +1,7 @@
 import forge from 'node-forge';
 import { ApkInspectionSummary, ExistingSigStatus } from '../types';
 import { computeApkV2ChunkedDigest, V2_SIG_ALGO_RSASSA_PKCS1_V1_5_SHA256 } from './apkSigner';
+import { inspectAndroidManifestSdk } from './axmlPatcher';
 import { parseCertificateFromDer } from './certManager';
 import { bytesToBinaryString, readUint32LE } from './format';
 import {
@@ -331,6 +332,24 @@ export async function inspectAndVerifyApk(file: File): Promise<ApkInspectionSumm
     aligned4: e.method !== 0 || e.name.endsWith('/') || e.compressedSize === 0 || e.localDataOffset % 4 === 0,
   }));
 
+  let minSdkVersion: number | undefined;
+  let targetSdkVersion: number | undefined;
+  let compileSdkVersion: number | undefined;
+  const manifestEntry = parsed.entries.find((e) => e.name === 'AndroidManifest.xml');
+  if (manifestEntry) {
+    try {
+      const manifestRaw = await inflateEntryData(manifestEntry);
+      const sdkInfo = inspectAndroidManifestSdk(manifestRaw);
+      if (sdkInfo) {
+        minSdkVersion = sdkInfo.minSdkVersion;
+        targetSdkVersion = sdkInfo.targetSdkVersion;
+        compileSdkVersion = sdkInfo.compileSdkVersion;
+      }
+    } catch {
+      // Ignore non-standard or unreadable manifest compression
+    }
+  }
+
   return {
     fileName: file.name,
     fileSize: file.size,
@@ -339,6 +358,9 @@ export async function inspectAndVerifyApk(file: File): Promise<ApkInspectionSumm
     hasResourcesArsc,
     dexCount,
     abis: Array.from(abiSet).sort(),
+    minSdkVersion,
+    targetSdkVersion,
+    compileSdkVersion,
     hasV1Signature,
     v1Valid,
     v1SignatureFiles: v1Files,

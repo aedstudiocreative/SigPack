@@ -594,6 +594,8 @@ export default function App() {
           enableZipAlign: options.enableZipAlign,
           pageAlignSo: options.pageAlignSo,
           stripExistingSignatures: options.stripExistingSignatures,
+          updateTargetSdk: options.updateTargetSdk,
+          targetSdkVersion: options.targetSdkVersion,
           signatureBaseName: options.signatureBaseName || activeCertMaterial.metadata.alias || 'AED',
           onProgress: (progress, stageLabel) => {
             setQueueItems((prev) =>

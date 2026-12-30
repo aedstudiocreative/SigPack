@@ -300,6 +300,43 @@ export function createStoredEntry(name: string, data: Uint8Array, date?: Date): 
   };
 }
 
+export async function replaceEntryData(
+  original: ZipEntryRaw,
+  uncompressedData: Uint8Array
+): Promise<ZipEntryRaw> {
+  const sum = crc32(uncompressedData);
+  let method = 0;
+  let compressedData: Uint8Array = uncompressedData;
+
+  if (original.method === 8 && typeof CompressionStream !== 'undefined') {
+    try {
+      const copy = new Uint8Array(uncompressedData.byteLength);
+      copy.set(uncompressedData);
+      const cs = new CompressionStream('deflate-raw');
+      const stream = new Blob([copy]).stream().pipeThrough(cs);
+      const ab = await new Response(stream).arrayBuffer();
+      const deflated = new Uint8Array(ab);
+      if (deflated.length < uncompressedData.length) {
+        method = 8;
+        compressedData = deflated;
+      }
+    } catch {
+      method = 0;
+      compressedData = uncompressedData;
+    }
+  }
+
+  return {
+    ...original,
+    flags: original.flags & ~0x0008,
+    method,
+    crc32: sum,
+    compressedSize: compressedData.length,
+    uncompressedSize: uncompressedData.length,
+    compressedData,
+  };
+}
+
 /**
  * Strip previous zipalign zero padding or Android 0xd935 extra field before re-aligning.
  */

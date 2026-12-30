@@ -450,6 +450,63 @@ export const OutputSettingsView: React.FC<OutputSettingsViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Target SDK Compatibility (AndroidManifest.xml) */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            SDK Target (AndroidManifest.xml)
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Opsional: naikkan nilai <span className="font-mono">android:targetSdkVersion</span> pada APK yang sedang ditandatangani tanpa mengubah <span className="font-mono">minSdkVersion</span>.
+          </p>
+        </div>
+
+        <div className="p-5 space-y-4">
+          <label className="flex items-start justify-between gap-4 cursor-pointer">
+            <div>
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                Naikkan SDK Target saat menandatangani
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Hanya menaikkan angka jika lebih rendah dari target pilihan (tidak pernah menurunkan versi SDK APK yang sudah lebih tinggi).
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={options.updateTargetSdk}
+              onChange={(e) => onUpdateOptions({ updateTargetSdk: e.target.checked })}
+              className="mt-1 w-4 h-4 accent-teal-700 shrink-0"
+            />
+          </label>
+
+          {options.updateTargetSdk && (
+            <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <label htmlFor="target-sdk-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Versi SDK Target
+              </label>
+              <select
+                id="target-sdk-select"
+                value={options.targetSdkVersion}
+                onChange={(e) => onUpdateOptions({ targetSdkVersion: Number(e.target.value) })}
+                className="w-full sm:w-80 px-3 py-2 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:border-teal-600 focus:outline-none"
+              >
+                <option value={36}>API 36 — Android 16 (Terbaru Stabil, Disarankan)</option>
+                <option value={35}>API 35 — Android 15</option>
+                <option value={34}>API 34 — Android 14</option>
+                <option value={33}>API 33 — Android 13</option>
+              </select>
+            </div>
+          )}
+
+          <div className="flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-md px-3.5 py-2.5">
+            <Info className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400 mt-0.5" />
+            <p className="leading-relaxed">
+              Android 14–17 hanya memblokir instalasi APK dengan target SDK di bawah <strong>API 24 (Android 7.0)</strong>, jadi APK dengan target <strong>Android 12 (API 31)</strong> sebenarnya tetap bisa dipasang. Mengubah angka <span className="font-mono">targetSdkVersion</span> pada aplikasi/game lama tanpa recompile dapat memicu aturan runtime baru Android 13–16 (notifikasi, receiver, edge-to-edge) — selalu uji aplikasi setelah dipasang.
+            </p>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };
