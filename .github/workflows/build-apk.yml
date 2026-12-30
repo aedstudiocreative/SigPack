@@ -6,6 +6,11 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      target_sdk:
+        description: "Override Target/Compile SDK (kosongkan untuk otomatis mengikuti Android stabil terbaru, min. API 36)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -30,8 +35,10 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Configure pre-installed Android SDK
+      - name: Resolve & install latest stable Android SDK
         shell: bash
+        env:
+          INPUT_TARGET_SDK: ${{ inputs.target_sdk }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "$SDK_ROOT" ]; then
@@ -50,17 +57,91 @@ jobs:
             SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
           fi
 
+          MIN_LATEST_SDK=36
+          TARGET_SDK=""
+          TARGET_BT=""
+
           if [ -n "$SDKMANAGER" ]; then
             echo "Menggunakan sdkmanager: $SDKMANAGER"
             set +o pipefail
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+            SDK_LIST="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null || true)"
             set -o pipefail
 
-            if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" || echo "Peringatan: gagal mengunduh versi 35, akan memakai versi terpasang."
+            if [[ "$INPUT_TARGET_SDK" =~ ^[0-9]+$ ]]; then
+              TARGET_SDK="$INPUT_TARGET_SDK"
+              echo "Menggunakan target SDK manual dari workflow_dispatch: API $TARGET_SDK"
+            else
+              # Deteksi platform Android stabil terbaru (hanya angka murni, tanpa preview/rc/beta/ext)
+              # yang sudah memiliki pasangan build-tools stabil dengan major version yang sama.
+              STABLE_PLATFORMS="$(
+                {
+                  echo "$SDK_LIST" | grep -oE 'platforms;android-[0-9]+([[:space:]|]|$)' | grep -oE '[0-9]+' || true
+                  ls -1 "$SDK_ROOT/platforms" 2>/dev/null | grep -oE '^android-[0-9]+$' | grep -oE '[0-9]+' || true
+                } | sort -rn -u
+              )"
+
+              STABLE_BT_LIST="$(
+                {
+                  echo "$SDK_LIST" | grep -oE 'build-tools;[0-9]+\.[0-9]+\.[0-9]+([[:space:]|]|$)' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true
+                  ls -1 "$SDK_ROOT/build-tools" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true
+                } | sort -V -u
+              )"
+
+              for api in $STABLE_PLATFORMS; do
+                if [ "$api" -lt "$MIN_LATEST_SDK" ]; then
+                  continue
+                fi
+                MATCH_BT="$(echo "$STABLE_BT_LIST" | grep -E "^${api}\." | tail -n 1 || true)"
+                if [ -n "$MATCH_BT" ]; then
+                  TARGET_SDK="$api"
+                  TARGET_BT="$MATCH_BT"
+                  break
+                fi
+              done
             fi
+
+            if [ -z "$TARGET_SDK" ]; then
+              TARGET_SDK="$MIN_LATEST_SDK"
+            fi
+
+            if [ -z "$TARGET_BT" ]; then
+              TARGET_BT="$(
+                {
+                  echo "$SDK_LIST" | grep -oE "build-tools;${TARGET_SDK}\.[0-9]+\.[0-9]+([[:space:]|]|$)" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true
+                  ls -1 "$SDK_ROOT/build-tools" 2>/dev/null | grep -E "^${TARGET_SDK}\.[0-9]+\.[0-9]+$" || true
+                } | sort -V | tail -n 1 || true
+              )"
+            fi
+
+            if [ -z "$TARGET_BT" ]; then
+              TARGET_BT="${TARGET_SDK}.0.0"
+            fi
+
+            echo "Target Android SDK stabil terdeteksi: API $TARGET_SDK (build-tools $TARGET_BT)"
+
+            if [ ! -d "$SDK_ROOT/platforms/android-$TARGET_SDK" ] || [ ! -d "$SDK_ROOT/build-tools/$TARGET_BT" ]; then
+              if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-$TARGET_SDK" "build-tools;$TARGET_BT"; then
+                echo "Peringatan: gagal mengunduh API $TARGET_SDK ($TARGET_BT), fallback ke Android 16 (API 36)..."
+                TARGET_SDK="36"
+                TARGET_BT="$(ls -1 "$SDK_ROOT/build-tools" 2>/dev/null | grep -E '^36\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || echo '36.0.0')"
+                "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;$TARGET_BT" || true
+              fi
+            fi
+          else
+            TARGET_SDK="$(ls -1 "$SDK_ROOT/platforms" 2>/dev/null | grep -oE '^android-[0-9]+$' | grep -oE '[0-9]+' | sort -n | tail -n 1 || echo "$MIN_LATEST_SDK")"
+            TARGET_BT="$(ls -1 "$SDK_ROOT/build-tools" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || echo "${TARGET_SDK}.0.0")"
           fi
 
+          if [ ! -d "$SDK_ROOT/build-tools/$TARGET_BT" ]; then
+            TARGET_BT="$(ls -1 "$SDK_ROOT/build-tools" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
+          fi
+
+          echo "TARGET_ANDROID_SDK=$TARGET_SDK" >> "$GITHUB_ENV"
+          echo "TARGET_BUILD_TOOLS=$TARGET_BT" >> "$GITHUB_ENV"
+          echo "=== Konfigurasi Android SDK ==="
+          echo "TARGET_ANDROID_SDK=$TARGET_SDK"
+          echo "TARGET_BUILD_TOOLS=$TARGET_BT"
           echo "Platform terpasang:"
           ls -1 "$SDK_ROOT/platforms" || true
           echo "Build-tools terpasang:"
@@ -77,9 +158,9 @@ jobs:
       - name: Build web bundle (Vite)
         run: npm run build
 
-      - name: Install Capacitor Android tooling
+      - name: Install Capacitor 8 Android tooling
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/splash-screen@7 sharp
+          npm install --no-save --legacy-peer-deps @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @capacitor/app@8 @capacitor/splash-screen@8 sharp
 
       - name: Add or sync Android project & apply icon/splash assets
         shell: bash
@@ -101,7 +182,7 @@ jobs:
           node scripts/generate-android-assets.mjs
           npx cap sync android
 
-      - name: Auto-increment APK versionCode & versionName for in-place updates
+      - name: Update compileSdk/targetSdk & auto-increment version
         shell: bash
         run: |
           RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
@@ -110,24 +191,42 @@ jobs:
           echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
 
-          GRADLE_FILE="android/app/build.gradle"
-          if [ -f "$GRADLE_FILE" ]; then
-            VC="$VERSION_CODE" VN="$VERSION_NAME" GF="$GRADLE_FILE" node -e '
-              const fs = require("fs");
-              const p = process.env.GF;
-              const vc = process.env.VC;
-              const vn = process.env.VN;
-              let content = fs.readFileSync(p, "utf8");
-              content = content.replace(/versionCode\s*=?\s*\d+/, "versionCode " + vc);
-              content = content.replace(/versionName\s*=?\s*[\x27"][^\x27"]*[\x27"]/, "versionName \"" + vn + "\"");
-              fs.writeFileSync(p, content);
-            '
-            echo "=== Versi APK Diperbarui (Update Tanpa Uninstall) ==="
-            grep -E "applicationId|versionCode|versionName" "$GRADLE_FILE" || true
-          else
-            echo "android/app/build.gradle tidak ditemukan!"
-            exit 1
-          fi
+          VC="$VERSION_CODE" VN="$VERSION_NAME" TARGET_SDK="${TARGET_ANDROID_SDK:-36}" node -e '
+            const fs = require("fs");
+            const sdk = process.env.TARGET_SDK;
+
+            const varsPath = "android/variables.gradle";
+            if (fs.existsSync(varsPath)) {
+              let v = fs.readFileSync(varsPath, "utf8");
+              if (/compileSdkVersion\s*=/.test(v)) {
+                v = v.replace(/compileSdkVersion\s*=\s*\d+/, "compileSdkVersion = " + sdk);
+              }
+              if (/targetSdkVersion\s*=/.test(v)) {
+                v = v.replace(/targetSdkVersion\s*=\s*\d+/, "targetSdkVersion = " + sdk);
+              }
+              fs.writeFileSync(varsPath, v);
+              console.log("Updated " + varsPath + " -> compileSdkVersion/targetSdkVersion = " + sdk);
+            }
+
+            const appGradle = "android/app/build.gradle";
+            if (!fs.existsSync(appGradle)) {
+              console.error(appGradle + " tidak ditemukan!");
+              process.exit(1);
+            }
+            let g = fs.readFileSync(appGradle, "utf8");
+            g = g.replace(/versionCode\s*=?\s*\d+/, "versionCode " + process.env.VC);
+            g = g.replace(/versionName\s*=?\s*[\x27"][^\x27"]*[\x27"]/, "versionName \"" + process.env.VN + "\"");
+            g = g.replace(/compileSdk\s*=?\s*\d+/, "compileSdk " + sdk);
+            g = g.replace(/targetSdk\s*=?\s*\d+/, "targetSdk " + sdk);
+            g = g.replace(/compileSdkVersion\s*=?\s*\d+/, "compileSdkVersion " + sdk);
+            g = g.replace(/targetSdkVersion\s*=?\s*\d+/, "targetSdkVersion " + sdk);
+            fs.writeFileSync(appGradle, g);
+            console.log("Updated " + appGradle + " -> versionCode " + process.env.VC + ", versionName " + process.env.VN);
+          '
+
+          echo "=== Verifikasi Gradle SDK & Versi ==="
+          grep -E "minSdkVersion|compileSdkVersion|targetSdkVersion" android/variables.gradle || true
+          grep -E "applicationId|versionCode|versionName|compileSdk|targetSdk" android/app/build.gradle || true
 
       - name: Restore cached default AED.RSA keystore (keeps same signature across builds)
         id: keystore-cache
@@ -193,18 +292,46 @@ jobs:
           key: sigpack-default-aed-keystore-v1
 
       - name: Build release APK with Gradle
-        working-directory: android
         shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          chmod +x android/gradlew
+          if ! (cd android && ./gradlew assembleRelease --no-daemon); then
+            if [ "${TARGET_ANDROID_SDK:-36}" -gt 36 ]; then
+              echo "::warning::Build dengan API ${TARGET_ANDROID_SDK} gagal (kemungkinan belum didukung penuh oleh versi AGP/Capacitor 8). Melakukan fallback otomatis ke Android 16 (API 36)..."
+              SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+              if [ -n "$SDKMANAGER" ] && [ ! -d "$ANDROID_HOME/platforms/android-36" ]; then
+                "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;36.0.0" || true
+              fi
+              node -e '
+                const fs = require("fs");
+                if (fs.existsSync("android/variables.gradle")) {
+                  let v = fs.readFileSync("android/variables.gradle", "utf8");
+                  v = v.replace(/compileSdkVersion\s*=\s*\d+/, "compileSdkVersion = 36");
+                  v = v.replace(/targetSdkVersion\s*=\s*\d+/, "targetSdkVersion = 36");
+                  fs.writeFileSync("android/variables.gradle", v);
+                }
+                if (fs.existsSync("android/app/build.gradle")) {
+                  let g = fs.readFileSync("android/app/build.gradle", "utf8");
+                  g = g.replace(/compileSdk\s*=?\s*\d+/, "compileSdk 36");
+                  g = g.replace(/targetSdk\s*=?\s*\d+/, "targetSdk 36");
+                  g = g.replace(/compileSdkVersion\s*=?\s*\d+/, "compileSdkVersion 36");
+                  g = g.replace(/targetSdkVersion\s*=?\s*\d+/, "targetSdkVersion 36");
+                  fs.writeFileSync("android/app/build.gradle", g);
+                }
+              '
+              echo "TARGET_ANDROID_SDK=36" >> "$GITHUB_ENV"
+              (cd android && ./gradlew assembleRelease --no-daemon)
+            else
+              exit 1
+            fi
+          fi
 
       - name: Zipalign, sign (v1 + v2 + v3), and verify APK
         shell: bash
         run: |
-          BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/35.0.0"
-          if [ ! -d "$BUILD_TOOLS_DIR" ]; then
-            LATEST_BT="$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/${TARGET_BUILD_TOOLS}"
+          if [ -z "${TARGET_BUILD_TOOLS}" ] || [ ! -d "$BUILD_TOOLS_DIR" ]; then
+            LATEST_BT="$(ls -1 "$ANDROID_HOME/build-tools" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
             BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/$LATEST_BT"
           fi
           echo "Menggunakan build-tools: $BUILD_TOOLS_DIR"
@@ -217,7 +344,7 @@ jobs:
 
           mkdir -p dist-apk
           ALIGNED_APK="dist-apk/SigPack-aligned.apk"
-          SIGNED_APK="dist-apk/SigPack-v${APP_VERSION_NAME}-AED-signed.apk"
+          SIGNED_APK="dist-apk/SigPack-v${APP_VERSION_NAME}-API${TARGET_ANDROID_SDK}-AED-signed.apk"
 
           "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS_DIR/apksigner" sign \
@@ -235,6 +362,12 @@ jobs:
 
           echo "=== Verifikasi Sertifikat APK ==="
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$SIGNED_APK"
+
+          if [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            echo "=== Verifikasi SDK APK ==="
+            "$BUILD_TOOLS_DIR/aapt2" dump badging "$SIGNED_APK" | grep -E "^(package:|sdkVersion:|targetSdkVersion:)" || true
+          fi
+
           echo "SIGNED_APK_PATH=$SIGNED_APK" >> "$GITHUB_ENV"
 
       - name: Upload signed APK artifact

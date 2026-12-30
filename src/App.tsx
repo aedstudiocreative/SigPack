@@ -785,7 +785,7 @@ export default function App() {
           />
           <div className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 h-full flex flex-col justify-between shadow-xl">
             <div className="overflow-y-auto">
-              <div className="h-14 px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="min-h-14 pt-[env(safe-area-inset-top)] px-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <span className="w-7 h-7 rounded-md bg-teal-700 text-white flex items-center justify-center shrink-0">
                     <ShieldCheck className="w-4 h-4" />
@@ -987,7 +987,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 sticky top-0 z-20 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        <header className="min-h-14 pt-[env(safe-area-inset-top)] sticky top-0 z-20 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"

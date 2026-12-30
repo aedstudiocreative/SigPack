@@ -18,6 +18,9 @@
       "showSpinner": false,
       "splashFullScreen": true,
       "splashImmersive": false
+    },
+    "SystemBars": {
+      "insetsHandling": "css"
     }
   }
 }

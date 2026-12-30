@@ -99,7 +99,7 @@ npm run build
 
 ## Build APK Android via GitHub Actions
 
-Repositori ini sudah dilengkapi konfigurasi **Capacitor 7** dan workflow **GitHub Actions** untuk membangun APK Android siap pasang secara otomatis.
+Repositori ini sudah dilengkapi konfigurasi **Capacitor 8** dan workflow **GitHub Actions** untuk membangun APK Android siap pasang secara otomatis dengan **Target SDK mengikuti versi Android stabil terbaru** (default **Android 16 / API 36**).
 
 ### Langkah Build
 
@@ -112,14 +112,14 @@ Repositori ini sudah dilengkapi konfigurasi **Capacitor 7** dan workflow **GitHu
 
 Workflow `.github/workflows/build-apk.yml` menjalankan tahapan berikut:
 
-1. Menyiapkan Node.js 22, Java 21 (Temurin), dan Android SDK Platform 35 / Build Tools 35.0.0.
+1. Menyiapkan Node.js 22, Java 21 (Temurin), dan mendeteksi otomatis **Android SDK stabil terbaru** (minimal **Android 16 / API 36**) beserta `build-tools` stabil yang sesuai (dapat di-override manual melalui input `target_sdk` saat menjalankan workflow secara manual).
 2. Membangun bundel produksi Vite (`npm run build`).
-3. Menyiapkan proyek Android menggunakan Capacitor 7, menghasilkan seluruh ukuran icon adaptif (`ic_launcher`, `ic_launcher_round`, `ic_launcher_foreground`) dan splash screen portrait/landscape via `scripts/generate-android-assets.mjs`, serta menyalin `android-templates/MainActivity.java` yang sudah dilengkapi pemilih folder native Android (`ACTION_OPEN_DOCUMENT_TREE`), penyimpanan chunked ke folder pilihan/Download, dan dialog konfirmasi keluar native (`AlertDialog` melalui `OnBackPressedDispatcher`).
-4. Menaikkan **`versionCode`** (`100 + github.run_number`) dan **`versionName`** (`1.0.<run_number>`) secara otomatis pada `android/app/build.gradle` dengan `applicationId` tetap (`com.aedstudiocreative.sigpack`).
+3. Menyiapkan proyek Android menggunakan **Capacitor 8**, menghasilkan seluruh ukuran icon adaptif (`ic_launcher`, `ic_launcher_round`, `ic_launcher_foreground`) dan splash screen portrait/landscape via `scripts/generate-android-assets.mjs`, serta menyalin `android-templates/MainActivity.java` yang sudah dilengkapi pemilih folder native Android (`ACTION_OPEN_DOCUMENT_TREE`), penyimpanan chunked ke folder pilihan/Download, dan dialog konfirmasi keluar native (`AlertDialog` melalui `OnBackPressedDispatcher`).
+4. Memperbarui `compileSdkVersion` & `targetSdkVersion` pada `android/variables.gradle` dan `android/app/build.gradle` ke SDK stabil terbaru, serta menaikkan **`versionCode`** (`100 + github.run_number`) dan **`versionName`** (`1.0.<run_number>`) secara otomatis dengan `applicationId` tetap (`com.aedstudiocreative.sigpack`).
 5. Menyiapkan keystore PKCS#12 bertanda **`AED.RSA`** (`CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID`). Jika GitHub Secrets belum diisi, keystore default otomatis disimpan ke **GitHub Actions Cache** agar build berikutnya tetap memakai tanda tangan yang sama sehingga **APK dapat langsung di-update tanpa menghapus versi lama**.
-6. Menjalankan `./gradlew assembleRelease`.
-7. Melakukan perataan **`zipalign -p -f 4`**, menandatangani APK dengan **`apksigner`** (skema **v1 + v2 + v3**), serta memverifikasi sertifikat hasil build dengan `apksigner verify --verbose --print-certs`.
-8. Mengunggah file APK bertanda tangan (`SigPack-v1.0.<run_number>-AED-signed.apk`) ke Artifacts selama 30 hari.
+6. Menjalankan `./gradlew assembleRelease` (dengan fallback otomatis ke API 36 apabila SDK baru belum didukung penuh oleh versi AGP).
+7. Melakukan perataan **`zipalign -p -f 4`**, menandatangani APK dengan **`apksigner`** (skema **v1 + v2 + v3**), serta memverifikasi sertifikat dan nilai `targetSdkVersion` APK menggunakan `apksigner verify` dan `aapt2 dump badging`.
+8. Mengunggah file APK bertanda tangan (`SigPack-v1.0.<run_number>-API<targetSdk>-AED-signed.apk`) ke Artifacts selama 30 hari.
 
 ### Menggunakan Keystore Permanen (Sangat Disarankan)
 
