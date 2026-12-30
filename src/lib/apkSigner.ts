@@ -1,6 +1,7 @@
 import forge from 'node-forge';
 import { ActiveSigningMaterial, getCertificateDerBytes, getPublicKeySpkiDerBytes } from './certManager';
 import {
+  APP_BRAND_SIGNATURE,
   binaryStringToBytes,
   bytesToBase64,
   bytesToBinaryString,
@@ -151,7 +152,7 @@ async function buildV1SignatureEntries(
     (e) => !e.name.endsWith('/') && !isV1SignatureFile(e.name)
   );
 
-  const manifestHeader = 'Manifest-Version: 1.0\r\nCreated-By: SigPack\r\n\r\n';
+  const manifestHeader = `Manifest-Version: 1.0\r\nCreated-By: ${APP_BRAND_SIGNATURE}\r\n\r\n`;
   const manifestSections: Array<{ name: string; sectionText: string }> = [];
 
   for (let i = 0; i < fileEntries.length; i++) {
@@ -178,7 +179,7 @@ async function buildV1SignatureEntries(
 
   let sfText =
     'Signature-Version: 1.0\r\n' +
-    'Created-By: SigPack\r\n' +
+    `Created-By: ${APP_BRAND_SIGNATURE}\r\n` +
     `SHA-256-Digest-Manifest: ${manifestDigestB64}\r\n`;
   if (apkSignedSchemes.length > 0) {
     sfText += `X-Android-APK-Signed: ${apkSignedSchemes.join(', ')}\r\n`;
@@ -386,7 +387,7 @@ export async function signApkFile(
   const writtenZip = writeAlignedApkZip(baseEntries, {
     zipAlign4: options.enableZipAlign,
     pageAlignSo: options.pageAlignSo,
-    eocdComment: parsed.eocdComment,
+    eocdComment: utf8Encoder.encode(APP_BRAND_SIGNATURE),
   });
 
   let finalBytes: Uint8Array;
@@ -472,7 +473,7 @@ export function createSampleApkFile(name = 'contoh-aplikasi-release.apk'): File 
   arscData.set([0x02, 0x00, 0x0c, 0x00, 0x32, 0x00, 0x00, 0x00]);
 
   const readmeBytes = encoder.encode(
-    'File APK contoh untuk pengujian pipeline penandatanganan v1/v2/v3 & zipalign di SigPack.\n'
+    `File APK contoh untuk pengujian pipeline penandatanganan v1/v2/v3 & zipalign di ${APP_BRAND_SIGNATURE}.\n`
   );
   const iconBytes = new Uint8Array(128).fill(0x55);
 
@@ -488,6 +489,7 @@ export function createSampleApkFile(name = 'contoh-aplikasi-release.apk'): File 
   const zip = writeAlignedApkZip(entries, {
     zipAlign4: false,
     pageAlignSo: false,
+    eocdComment: encoder.encode(APP_BRAND_SIGNATURE),
   });
 
   const buf = new ArrayBuffer(zip.bytes.byteLength);

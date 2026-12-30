@@ -108,8 +108,88 @@ async function generateSplashes() {
       .png()
       .toFile(path.join(outDir, 'splash.png'));
   }
+
+  // Android 12+ (API 31+) SplashScreen API icon: 288x288 transparent canvas,
+  // icon safely fitted inside the central 192px circle (no cropping).
+  const drawableDir = path.join(RES_DIR, 'drawable');
+  ensureDir(drawableDir);
+  const iconInner = 168;
+  const roundedMask = Buffer.from(
+    `<svg width="${iconInner}" height="${iconInner}"><rect x="0" y="0" width="${iconInner}" height="${iconInner}" rx="34" ry="34" fill="#ffffff"/></svg>`
+  );
+  const innerBuf = await sharp(ICON_SRC)
+    .resize(iconInner, iconInner, { fit: 'cover', position: 'center' })
+    .composite([{ input: roundedMask, blend: 'dest-in' }])
+    .png()
+    .toBuffer();
+
+  await sharp({
+    create: {
+      width: 288,
+      height: 288,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: innerBuf, gravity: 'center' }])
+    .png()
+    .toFile(path.join(drawableDir, 'splash_icon.png'));
+}
+
+function configureSplashThemes() {
+  const valuesDir = path.join(RES_DIR, 'values');
+  ensureDir(valuesDir);
+
+  const launchStyleBlock = [
+    '    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">',
+    '        <item name="windowSplashScreenBackground">@color/splash_background</item>',
+    '        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>',
+    '        <item name="windowSplashScreenIconBackgroundColor">@color/splash_background</item>',
+    '        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>',
+    '        <item name="android:background">@drawable/splash</item>',
+    '    </style>',
+  ].join('\n');
+
+  const colorsPath = path.join(valuesDir, 'splash_colors.xml');
+  fs.writeFileSync(
+    colorsPath,
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="splash_background">${BG_COLOR}</color>\n</resources>\n`,
+    'utf-8'
+  );
+
+  const stylesPath = path.join(valuesDir, 'styles.xml');
+  if (fs.existsSync(stylesPath)) {
+    let xml = fs.readFileSync(stylesPath, 'utf-8');
+    const styleRegex = /[ \t]*<style name="AppTheme\.NoActionBarLaunch"[\s\S]*?<\/style>/;
+    if (styleRegex.test(xml)) {
+      xml = xml.replace(styleRegex, launchStyleBlock);
+    } else if (xml.includes('</resources>')) {
+      xml = xml.replace('</resources>', `${launchStyleBlock}\n</resources>`);
+    }
+    fs.writeFileSync(stylesPath, xml, 'utf-8');
+  }
+
+  // Android 12+ (API 31-36+) explicit SplashScreen theme overrides
+  const valuesV31Dir = path.join(RES_DIR, 'values-v31');
+  ensureDir(valuesV31Dir);
+  const v31Xml = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/splash_background</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/splash_background</item>
+        <item name="android:windowBackground">@drawable/splash</item>
+    </style>
+</resources>
+`;
+  fs.writeFileSync(path.join(valuesV31Dir, 'styles.xml'), v31Xml, 'utf-8');
 }
 
 await generateIcons();
 await generateSplashes();
-console.log('Berhasil menghasilkan seluruh aset icon & splash Android.');
+configureSplashThemes();
+console.log('Berhasil menghasilkan seluruh aset icon, splash, dan tema SplashScreen Android.');

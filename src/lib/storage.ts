@@ -6,7 +6,11 @@ import {
   SigningOptions,
   ThemeMode,
 } from '../types';
-import { ensureSigPackFileName, ensureSigPackFolderName } from './format';
+import {
+  APP_BRAND_SIGNATURE,
+  ensureSigPackFileName,
+  ensureSigPackFolderName,
+} from './format';
 
 const STORAGE_OPTIONS_KEY = 'sigpack_options_v1';
 const STORAGE_HISTORY_KEY = 'sigpack_history_v1';
@@ -624,6 +628,7 @@ export async function downloadSignedBatchAsZip(
   const outBlob = await zip.generateAsync({
     type: 'blob',
     compression: 'STORE', // APKs are already compressed; STORE is instant!
+    comment: APP_BRAND_SIGNATURE,
   });
   const finalZipName = ensureSigPackFileName(
     zipArchiveName || 'SigPack-hasil-signing-apk.zip',

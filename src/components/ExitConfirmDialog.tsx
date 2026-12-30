@@ -1,13 +1,17 @@
 import React, { useEffect } from 'react';
 import { LogOut, X } from 'lucide-react';
+import { LanguageMode } from '../types';
+import { tr } from '../lib/i18n';
 
 interface ExitConfirmDialogProps {
+  lang?: LanguageMode;
   open: boolean;
   onCancel: () => void;
   onConfirmExit: () => void;
 }
 
 export const ExitConfirmDialog: React.FC<ExitConfirmDialogProps> = ({
+  lang = 'id',
   open,
   onCancel,
   onConfirmExit,
@@ -42,13 +46,13 @@ export const ExitConfirmDialog: React.FC<ExitConfirmDialogProps> = ({
               id="exit-dialog-title"
               className="font-display text-base font-semibold text-slate-900 dark:text-slate-100"
             >
-              Keluar dari Aplikasi?
+              {tr(lang, 'Keluar dari Aplikasi?', 'Exit Application?')}
             </h2>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            aria-label="Batal keluar"
+            aria-label={tr(lang, 'Batal keluar', 'Cancel exit')}
             className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -60,7 +64,11 @@ export const ExitConfirmDialog: React.FC<ExitConfirmDialogProps> = ({
             id="exit-dialog-desc"
             className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed"
           >
-            Apakah Anda yakin ingin keluar dari SigPack? Antrean APK yang belum disimpan akan ditutup.
+            {tr(
+              lang,
+              'Apakah Anda yakin ingin keluar dari SigPack? Antrean APK yang belum disimpan akan ditutup.',
+              'Are you sure you want to exit SigPack? Any unsaved APK queue will be closed.'
+            )}
           </p>
         </div>
 
@@ -70,14 +78,14 @@ export const ExitConfirmDialog: React.FC<ExitConfirmDialogProps> = ({
             onClick={onCancel}
             className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-md transition-colors cursor-pointer whitespace-nowrap"
           >
-            Batal
+            {tr(lang, 'Batal', 'Cancel')}
           </button>
           <button
             type="button"
             onClick={onConfirmExit}
             className="px-4 py-2 text-xs font-medium text-white bg-red-700 hover:bg-red-800 rounded-md transition-colors cursor-pointer whitespace-nowrap"
           >
-            Ya, Keluar
+            {tr(lang, 'Ya, Keluar', 'Yes, Exit')}
           </button>
         </div>
       </div>

@@ -464,7 +464,7 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
     if (!b64Result) return;
     resetMessages();
     const lines = [
-      '=== Panduan GitHub Actions Secrets (SigPack) ===',
+      '=== Panduan GitHub Actions Secrets — SigPack | Aed Studio Creative ===',
       'Tambahkan nilai berikut di repositori GitHub Anda:',
       'Settings -> Secrets and variables -> Actions -> New repository secret',
       '',
@@ -488,6 +488,8 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
       'PERINGATAN KEAMANAN:',
       '- Jangan commit file ini, KEYSTORE_BASE64.txt, atau file .p12 ke repositori publik.',
       '- Untuk secret KEYSTORE_BASE64, lebih aman salin isi dari file KEYSTORE_BASE64.txt (hanya 1 baris Base64 murni).',
+      '',
+      'Dibuat oleh: SigPack | Aed Studio Creative',
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
     const res = await triggerBlobDownload(blob, 'KEYSTORE_SECRETS.txt', 'SigPack');

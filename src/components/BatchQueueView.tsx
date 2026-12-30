@@ -22,29 +22,25 @@ import {
   CertMetadata,
   DirHandleLike,
   ExistingSigStatus,
+  LanguageMode,
   SigningHistoryEntry,
   SigningOptions,
 } from '../types';
 import {
-  ensureSigPackFolderName,
   formatBytes,
   formatDateTimeID,
   formatDuration,
   resolveOutputFilename,
-  shortFingerprint,
 } from '../lib/format';
-import {
-  isDirectoryPickerSupported,
-  isNativeFolderPickerSupported,
-  isRunningInIframe,
-} from '../lib/storage';
+import { tr } from '../lib/i18n';
+import { isNativeFolderPickerSupported } from '../lib/storage';
 
 interface BatchQueueViewProps {
+  lang: LanguageMode;
   items: ApkQueueItem[];
   activeCert: CertMetadata | null;
   options: SigningOptions;
   outputDirHandle: DirHandleLike | null;
-  folderPickerError: string | null;
   isProcessingBatch: boolean;
   history: SigningHistoryEntry[];
   onAddFiles: (files: FileList | File[]) => void;
@@ -56,63 +52,44 @@ interface BatchQueueViewProps {
   onDownloadItem: (item: ApkQueueItem) => void;
   onDownloadAllZip: () => void;
   onSaveAllToFolder: () => void;
-  onPickOutputFolder: () => void;
   onPickInputApkFolder: () => void;
   onInspectItem: (item: ApkQueueItem) => void;
-  onNavigateToCertificates: () => void;
-  onNavigateToOutput: () => void;
   onClearHistory: () => void;
 }
 
 type StatusFilter = 'all' | 'pending' | 'signed' | 'error';
 
-function formatExistingStatus(status: ExistingSigStatus): string {
+function formatExistingStatus(status: ExistingSigStatus, lang: LanguageMode): string {
   switch (status) {
     case 'signed_v1_v2_v3':
-      return 'Sudah v1 + v2 + v3';
+      return tr(lang, 'Sudah v1 + v2 + v3', 'Signed v1 + v2 + v3');
     case 'signed_v2_v3':
-      return 'Sudah v2 + v3';
+      return tr(lang, 'Sudah v2 + v3', 'Signed v2 + v3');
     case 'signed_v1_v3':
-      return 'Sudah v1 + v3';
+      return tr(lang, 'Sudah v1 + v3', 'Signed v1 + v3');
     case 'signed_v1_v2':
-      return 'Sudah v1 + v2';
+      return tr(lang, 'Sudah v1 + v2', 'Signed v1 + v2');
     case 'signed_v3':
-      return 'Sudah v3';
+      return tr(lang, 'Sudah v3', 'Signed v3');
     case 'signed_v2':
-      return 'Sudah v2';
+      return tr(lang, 'Sudah v2', 'Signed v2');
     case 'signed_v1':
-      return 'Sudah v1';
+      return tr(lang, 'Sudah v1', 'Signed v1');
     case 'unsigned':
-      return 'Belum ditandatangani';
+      return tr(lang, 'Belum ditandatangani', 'Unsigned');
     case 'invalid':
-      return 'Struktur tidak valid';
+      return tr(lang, 'Struktur tidak valid', 'Invalid structure');
     default:
-      return 'Memeriksa…';
+      return tr(lang, 'Memeriksa…', 'Checking…');
   }
-}
-
-function getOutputModeLabel(
-  options: SigningOptions,
-  outputDirHandle: DirHandleLike | null
-): string {
-  if (options.outputMode === 'folder') {
-    return outputDirHandle
-      ? `Folder lokal: ${outputDirHandle.name}`
-      : 'Folder lokal (belum dipilih)';
-  }
-  if (options.outputMode === 'zip') {
-    const sub = ensureSigPackFolderName(options.zipFolderName);
-    return `Arsip ZIP (${sub}/)`;
-  }
-  return 'Unduh otomatis per file';
 }
 
 export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
+  lang,
   items,
   activeCert,
   options,
   outputDirHandle,
-  folderPickerError,
   isProcessingBatch,
   history,
   onAddFiles,
@@ -124,11 +101,8 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
   onDownloadItem,
   onDownloadAllZip,
   onSaveAllToFolder,
-  onPickOutputFolder,
   onPickInputApkFolder,
   onInspectItem,
-  onNavigateToCertificates,
-  onNavigateToOutput,
   onClearHistory,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -191,9 +165,8 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
       options.enableV3 ? 'v3' : null,
     ]
       .filter(Boolean)
-      .join(' + ') || 'Tidak ada';
+      .join(' + ') || tr(lang, 'Tidak ada', 'None');
 
-  const supportsFs = isDirectoryPickerSupported() && !isRunningInIframe();
   const sigBaseName = (options.signatureBaseName || activeCert?.alias || 'AED').toUpperCase();
 
   return (
@@ -221,146 +194,23 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
         }}
       />
 
-      {/* Top configuration strip */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Sertifikat Penandatangan Aktif
-              </p>
-              {activeCert ? (
-                <>
-                  <h2 className="mt-1 text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {activeCert.label}
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 truncate">
-                    CN={activeCert.subjectCN}
-                    {activeCert.subjectOU ? `, OU=${activeCert.subjectOU}` : ''}
-                    {activeCert.subjectO ? `, O=${activeCert.subjectO}` : ''}
-                    {activeCert.subjectC ? `, C=${activeCert.subjectC}` : ''}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate">
-                    {sigBaseName}.RSA
-                    <span className="mx-1.5 text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-                    {activeCert.keyAlgorithm} {activeCert.keyBits}-bit
-                    <span className="mx-1.5 text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-                    {shortFingerprint(activeCert.sha256Fingerprint)}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <h2 className="mt-1 text-base font-semibold text-slate-900 dark:text-slate-100">
-                    Menyiapkan sertifikat default AED.RSA…
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    CN=AED STUDIO CREATIVE, OU=MALANGBONG, O=GARUT, C=ID
-                  </p>
-                </>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={onNavigateToCertificates}
-              className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {activeCert ? 'Ganti Sertifikat' : 'Atur Sertifikat'}
-            </button>
-          </div>
-          {activeCert?.isExpired && (
-            <div className="flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-md px-3 py-2">
-              <AlertCircle className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400" />
-              <span>Masa berlaku sertifikat ini telah berakhir. Pertimbangkan membuat atau memilih sertifikat baru.</span>
-            </div>
+      {/* App Title & Description */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-6 py-7 flex flex-col items-center text-center gap-3">
+        <div className="flex items-center justify-center gap-3">
+          <span className="w-10 h-10 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5" />
+          </span>
+          <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            SigPack
+          </h2>
+        </div>
+        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+          {tr(
+            lang,
+            'Kemas, segel, dan siapkan banyak APK sekaligus dalam satu aliran kerja cepat. Dukungan penuh skema v1, v2, dan v3 dengan zipalign otomatis—diproses rapi, aman, dan 100% langsung di perangkat Anda.',
+            'Pack, seal, and prep multiple APKs at once in one seamless flow. Full v1, v2, and v3 scheme signing with automatic zipalign—clean, secure, and 100% processed right on your device.'
           )}
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 flex flex-col justify-between gap-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Folder &amp; Format Penyimpanan
-              </p>
-              <h2 className="mt-1 text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {getOutputModeLabel(options, outputDirHandle)}
-              </h2>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
-                Skema {schemeText}
-                <span className="mx-1.5 text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-                {options.enableZipAlign ? 'Zipalign 4-byte' : 'Tanpa zipalign'}
-                <span className="mx-1.5 text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-                <span className="font-mono">{options.filenamePattern}</span>
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onPickOutputFolder}
-                className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                Pilih Folder
-              </button>
-              <button
-                type="button"
-                onClick={onNavigateToOutput}
-                className="px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Ubah
-              </button>
-            </div>
-          </div>
-          {folderPickerError ? (
-            <div className="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-md px-3 py-2">
-              <AlertCircle className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400 mt-0.5" />
-              <span>{folderPickerError}</span>
-            </div>
-          ) : !supportsFs && options.outputMode === 'folder' ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Catatan: pada pratinjau tersemat, hasil otomatis dapat diunduh sebagai satu arsip ZIP.
-            </p>
-          ) : null}
-        </div>
-      </div>
-
-      {/* 4-column unboxed summary strip */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
-        <div className="px-5 py-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Total Antrean</p>
-          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-            {counts.total}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            {formatBytes(counts.totalSize)}
-          </p>
-        </div>
-        <div className="px-5 py-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Menunggu Proses</p>
-          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-            {counts.pending + counts.processing}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            {counts.processing > 0 ? 'Sedang berjalan' : 'Siap ditandatangani'}
-          </p>
-        </div>
-        <div className="px-5 py-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Berhasil Ditandatangani</p>
-          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-            {counts.signed}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            {counts.signed > 0 ? `Skema ${schemeText}` : 'Belum ada hasil'}
-          </p>
-        </div>
-        <div className="px-5 py-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">Gagal</p>
-          <p className={`mt-1 text-2xl font-semibold font-mono tabular-nums ${counts.error > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-900 dark:text-slate-100'}`}>
-            {counts.error}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            {counts.error > 0 ? 'Perlu diperiksa ulang' : 'Tidak ada kendala'}
-          </p>
-        </div>
+        </p>
       </div>
 
       {/* Dropzone */}
@@ -385,10 +235,14 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
           <Upload className="w-5 h-5" />
         </div>
         <h3 className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
-          Seret dan lepas file APK atau folder sumber di sini
+          {tr(lang, 'Seret dan lepas file APK atau folder sumber di sini', 'Drag and drop APK files or a source folder here')}
         </h3>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-          Mendukung banyak file .apk sekaligus untuk batch processing otomatis. Seluruh file diproses lokal di perangkat tanpa diunggah ke server.
+          {tr(
+            lang,
+            'Mendukung banyak file .apk sekaligus untuk batch processing otomatis. Seluruh file diproses lokal di perangkat tanpa diunggah ke server.',
+            'Supports multiple .apk files at once for automatic batch signing. All files are processed locally on your device without server uploads.'
+          )}
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -397,7 +251,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
             className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            Pilih File APK
+            {tr(lang, 'Pilih File APK', 'Select APK Files')}
           </button>
           <button
             type="button"
@@ -411,7 +265,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
             className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FolderInput className="w-3.5 h-3.5" />
-            Pilih Folder APK
+            {tr(lang, 'Pilih Folder APK', 'Select APK Folder')}
           </button>
           <button
             type="button"
@@ -419,7 +273,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
             className="px-4 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200/80 dark:hover:bg-slate-700 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileArchive className="w-3.5 h-3.5" />
-            Coba APK Contoh
+            {tr(lang, 'Coba APK Contoh', 'Try Sample APK')}
           </button>
         </div>
       </div>
@@ -434,7 +288,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama APK..."
+                placeholder={tr(lang, 'Cari nama APK...', 'Search APK name...')}
                 className="w-full sm:w-56 pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-md focus:bg-white dark:focus:bg-slate-800 focus:border-teal-600 focus:outline-none transition-colors"
               />
             </div>
@@ -442,10 +296,10 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
             <div className="flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md">
               {(
                 [
-                  { id: 'all', label: 'Semua' },
-                  { id: 'pending', label: 'Menunggu' },
-                  { id: 'signed', label: 'Selesai' },
-                  { id: 'error', label: 'Gagal' },
+                  { id: 'all', label: tr(lang, 'Semua', 'All') },
+                  { id: 'pending', label: tr(lang, 'Menunggu', 'Pending') },
+                  { id: 'signed', label: tr(lang, 'Selesai', 'Done') },
+                  { id: 'error', label: tr(lang, 'Gagal', 'Failed') },
                 ] as const
               ).map((tab) => (
                 <button
@@ -475,7 +329,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                     className="px-3 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/50 disabled:opacity-50 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <FolderOpen className="w-3.5 h-3.5" />
-                    Simpan ke Folder
+                    {tr(lang, 'Simpan ke Folder', 'Save to Folder')}
                   </button>
                 )}
                 <button
@@ -485,7 +339,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                   className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Archive className="w-3.5 h-3.5" />
-                  Unduh Semua (ZIP)
+                  {tr(lang, 'Unduh Semua (ZIP)', 'Download All (ZIP)')}
                 </button>
               </>
             )}
@@ -496,7 +350,9 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                 onClick={() => onClearItems(counts.signed > 0 && counts.pending > 0)}
                 className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {counts.signed > 0 && counts.pending > 0 ? 'Bersihkan Selesai' : 'Kosongkan'}
+                {counts.signed > 0 && counts.pending > 0
+                  ? tr(lang, 'Bersihkan Selesai', 'Clear Done')
+                  : tr(lang, 'Kosongkan', 'Clear All')}
               </button>
             )}
 
@@ -507,7 +363,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-red-700 hover:bg-red-800 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
-                Hentikan
+                {tr(lang, 'Hentikan', 'Stop')}
               </button>
             ) : (
               <button
@@ -517,7 +373,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 dark:disabled:text-slate-500 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                Tandatangani Semua
+                {tr(lang, 'Tandatangani Semua', 'Sign All')}
               </button>
             )}
           </div>
@@ -526,16 +382,20 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
         {items.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
-              Antrean masih kosong
+              {tr(lang, 'Antrean masih kosong', 'Queue is empty')}
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              Tambahkan beberapa file .apk atau satu folder berisi APK untuk mulai menandatangani secara otomatis dengan sertifikat {sigBaseName}.RSA.
+              {tr(
+                lang,
+                `Tambahkan beberapa file .apk atau satu folder berisi APK untuk mulai menandatangani secara otomatis dengan sertifikat ${sigBaseName}.RSA.`,
+                `Add multiple .apk files or a folder of APKs to start signing automatically with the ${sigBaseName}.RSA certificate.`
+              )}
             </p>
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="px-6 py-10 text-center">
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Tidak ada file APK yang cocok dengan filter atau pencarian.
+              {tr(lang, 'Tidak ada file APK yang cocok dengan filter atau pencarian.', 'No APK files match the current filter or search.')}
             </p>
           </div>
         ) : (
@@ -543,11 +403,11 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-[12px] font-medium text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 pl-5 pr-3">File APK</th>
-                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Ukuran</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">Kondisi Awal</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
-                  <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">Aksi</th>
+                  <th className="py-2.5 pl-5 pr-3">{tr(lang, 'File APK', 'APK File')}</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">{tr(lang, 'Ukuran', 'Size')}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">{tr(lang, 'Kondisi Awal', 'Original State')}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">{tr(lang, 'Status', 'Status')}</th>
+                  <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">{tr(lang, 'Aksi', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
@@ -588,10 +448,10 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                       </td>
 
                       <td className="py-3 px-3 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        <div>{formatExistingStatus(item.existingSigStatus)}</div>
+                        <div>{formatExistingStatus(item.existingSigStatus, lang)}</div>
                         {item.entryCount ? (
                           <div className="text-slate-400 dark:text-slate-500 tabular-nums">
-                            {item.entryCount} entri
+                            {item.entryCount} {tr(lang, 'entri', 'entries')}
                             {item.dexCount ? ` · ${item.dexCount} dex` : ''}
                           </div>
                         ) : null}
@@ -601,7 +461,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                         {item.status === 'pending' && (
                           <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
                             <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            Menunggu
+                            {tr(lang, 'Menunggu', 'Pending')}
                           </span>
                         )}
                         {item.status === 'processing' && (
@@ -609,7 +469,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                             <div className="flex items-center justify-between gap-2 text-xs text-teal-800 dark:text-teal-300">
                               <span className="inline-flex items-center gap-1.5 truncate">
                                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                                <span className="truncate">{item.stageLabel || 'Memproses…'}</span>
+                                <span className="truncate">{item.stageLabel || tr(lang, 'Memproses…', 'Processing…')}</span>
                               </span>
                               <span className="font-mono tabular-nums shrink-0">{item.progress}%</span>
                             </div>
@@ -625,7 +485,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                           <div>
                             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                              Selesai
+                              {tr(lang, 'Selesai', 'Done')}
                               {item.signedSchemes?.length
                                 ? ` (${item.signedSchemes.join(' + ')})`
                                 : ''}
@@ -642,7 +502,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                           <div className="space-y-0.5 max-w-[240px]">
                             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400">
                               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                              Gagal
+                              {tr(lang, 'Gagal', 'Failed')}
                             </span>
                             {item.errorMessage && (
                               <p className="text-[11px] text-red-600 dark:text-red-400 leading-snug">
@@ -701,26 +561,26 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Riwayat Penandatanganan Terakhir
+              {tr(lang, 'Riwayat Penandatanganan Terakhir', 'Recent Signing History')}
             </h3>
             <button
               type="button"
               onClick={onClearHistory}
               className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
             >
-              Hapus Riwayat
+              {tr(lang, 'Hapus Riwayat', 'Clear History')}
             </button>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-slate-500 dark:text-slate-400 font-medium">
-                  <th className="py-2 pl-5 pr-3">File Output</th>
-                  <th className="py-2 px-3">Sertifikat</th>
-                  <th className="py-2 px-3 whitespace-nowrap">Skema</th>
-                  <th className="py-2 px-3">Tujuan</th>
-                  <th className="py-2 px-3 text-right whitespace-nowrap">Ukuran</th>
-                  <th className="py-2 pl-3 pr-5 text-right whitespace-nowrap">Waktu</th>
+                  <th className="py-2 pl-5 pr-3">{tr(lang, 'File Output', 'Output File')}</th>
+                  <th className="py-2 px-3">{tr(lang, 'Sertifikat', 'Certificate')}</th>
+                  <th className="py-2 px-3 whitespace-nowrap">{tr(lang, 'Skema', 'Scheme')}</th>
+                  <th className="py-2 px-3">{tr(lang, 'Tujuan', 'Destination')}</th>
+                  <th className="py-2 px-3 text-right whitespace-nowrap">{tr(lang, 'Ukuran', 'Size')}</th>
+                  <th className="py-2 pl-3 pr-5 text-right whitespace-nowrap">{tr(lang, 'Waktu', 'Time')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -751,6 +611,60 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* 4-column unboxed summary strip */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
+        <div className="px-5 py-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tr(lang, 'Total Antrean', 'Total Queue')}
+          </p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            {counts.total}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            {formatBytes(counts.totalSize)}
+          </p>
+        </div>
+        <div className="px-5 py-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tr(lang, 'Menunggu Proses', 'Pending')}
+          </p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            {counts.pending + counts.processing}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {counts.processing > 0
+              ? tr(lang, 'Sedang berjalan', 'In progress')
+              : tr(lang, 'Siap ditandatangani', 'Ready to sign')}
+          </p>
+        </div>
+        <div className="px-5 py-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tr(lang, 'Berhasil Ditandatangani', 'Signed')}
+          </p>
+          <p className="mt-1 text-2xl font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+            {counts.signed}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {counts.signed > 0
+              ? `${tr(lang, 'Skema', 'Scheme')} ${schemeText}`
+              : tr(lang, 'Belum ada hasil', 'No output yet')}
+          </p>
+        </div>
+        <div className="px-5 py-4">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {tr(lang, 'Gagal', 'Failed')}
+          </p>
+          <p className={`mt-1 text-2xl font-semibold font-mono tabular-nums ${counts.error > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-900 dark:text-slate-100'}`}>
+            {counts.error}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {counts.error > 0
+              ? tr(lang, 'Perlu diperiksa ulang', 'Needs review')
+              : tr(lang, 'Tidak ada kendala', 'No issues')}
+          </p>
+        </div>
+      </div>
     </div>
   );
 };

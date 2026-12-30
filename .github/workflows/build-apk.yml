@@ -179,8 +179,10 @@ jobs:
 
           mkdir -p android/app/src/main/java/com/aedstudiocreative/sigpack
           cp android-templates/MainActivity.java android/app/src/main/java/com/aedstudiocreative/sigpack/MainActivity.java
-          node scripts/generate-android-assets.mjs
           npx cap sync android
+          node scripts/generate-android-assets.mjs
+          echo "=== Verifikasi Aset SplashScreen ==="
+          ls -la android/app/src/main/res/drawable/splash*.png android/app/src/main/res/values-v31/styles.xml || true
 
       - name: Update compileSdk/targetSdk & auto-increment version
         shell: bash

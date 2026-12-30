@@ -6,13 +6,13 @@ import {
   FolderCog,
   Info,
   KeyRound,
+  Languages,
   Layers,
   Lock,
   Menu,
   Moon,
-  Play,
+  ScanSearch,
   ShieldCheck,
-  Square,
   Sun,
   X,
 } from 'lucide-react';
@@ -20,11 +20,13 @@ import {
   ApkQueueItem,
   DirHandleLike,
   InfoModalType,
+  LanguageMode,
   SigningHistoryEntry,
   SigningOptions,
   ThemeMode,
   WorkspaceTab,
 } from './types';
+import { loadLanguageMode, saveLanguageMode, tr } from './lib/i18n';
 import {
   ActiveSigningMaterial,
   DEFAULT_AED_CERT_ID,
@@ -51,6 +53,7 @@ import {
   writeBlobToDirectory,
 } from './lib/storage';
 import { BatchQueueView } from './components/BatchQueueView';
+import { ApkInspectorView } from './components/ApkInspectorView';
 import { CertificatesView } from './components/CertificatesView';
 import { OutputSettingsView } from './components/OutputSettingsView';
 import { VerifyApkView } from './components/VerifyApkView';
@@ -65,13 +68,15 @@ interface ToastNotice {
 
 const NAV_ITEMS: Array<{
   id: WorkspaceTab;
-  label: string;
+  labelId: string;
+  labelEn: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'queue', label: 'Antrean Batch', icon: Layers },
-  { id: 'certificates', label: 'Sertifikat Kustom', icon: KeyRound },
-  { id: 'output', label: 'Pengaturan Output', icon: FolderCog },
-  { id: 'verify', label: 'Verifikasi APK', icon: ShieldCheck },
+  { id: 'queue', labelId: 'Antrean Batch', labelEn: 'Batch Queue', icon: Layers },
+  { id: 'inspector', labelId: 'Inspektor APK', labelEn: 'APK Inspector', icon: ScanSearch },
+  { id: 'certificates', labelId: 'Sertifikat Kustom', labelEn: 'Custom Certificates', icon: KeyRound },
+  { id: 'output', labelId: 'Pengaturan Output', labelEn: 'Output Settings', icon: FolderCog },
+  { id: 'verify', labelId: 'Verifikasi APK', labelEn: 'Verify APK', icon: ShieldCheck },
 ];
 
 const EXIT_SENTINEL_KEY = '__sigpack_exit_guard';
@@ -84,6 +89,7 @@ export default function App() {
   const [infoModal, setInfoModal] = useState<InfoModalType | null>(null);
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemeMode());
+  const [lang, setLang] = useState<LanguageMode>(() => loadLanguageMode());
 
   const [queueItems, setQueueItems] = useState<ApkQueueItem[]>([]);
   const [certificates, setCertificates] = useState<ActiveSigningMaterial[]>([]);
@@ -757,18 +763,22 @@ export default function App() {
     stopRequestedRef.current = true;
   }, []);
 
-  const currentNavLabel =
-    NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Antrean Batch';
+  const handleToggleLanguage = useCallback(() => {
+    setLang((prev) => {
+      const next: LanguageMode = prev === 'id' ? 'en' : 'id';
+      saveLanguageMode(next);
+      return next;
+    });
+  }, []);
 
-  const pendingOrErrorCount = queueItems.filter(
-    (i) => i.status === 'pending' || i.status === 'error'
-  ).length;
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
-  const canQuickStart =
-    !isProcessingBatch &&
-    Boolean(activeCertMaterial) &&
-    pendingOrErrorCount > 0 &&
-    (options.enableV1 || options.enableV2 || options.enableV3);
+  const activeNavItem = NAV_ITEMS.find((item) => item.id === activeTab);
+  const currentNavLabel = activeNavItem
+    ? tr(lang, activeNavItem.labelId, activeNavItem.labelEn)
+    : tr(lang, 'Antrean Batch', 'Batch Queue');
 
   return (
     <div className="min-h-screen flex bg-[#F6F7F9] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
@@ -806,34 +816,10 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Appearance */}
+              {/* Navigation section */}
               <div className="p-3 border-b border-slate-200 dark:border-slate-800">
                 <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                  Tampilan
-                </p>
-                <button
-                  type="button"
-                  onClick={handleToggleTheme}
-                  className="w-full flex items-center justify-between gap-2.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    {theme === 'dark' ? (
-                      <Sun className="w-4 h-4 text-amber-400 shrink-0" />
-                    ) : (
-                      <Moon className="w-4 h-4 text-slate-500 shrink-0" />
-                    )}
-                    <span>{theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}</span>
-                  </span>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    {theme === 'dark' ? 'Gelap' : 'Terang'}
-                  </span>
-                </button>
-              </div>
-
-              {/* Navigation section (compact on desktop too, primary on mobile) */}
-              <div className="p-3 border-b border-slate-200 dark:border-slate-800">
-                <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                  Navigasi
+                  {tr(lang, 'Navigasi', 'Navigation')}
                 </p>
                 <div className="space-y-0.5">
                   {NAV_ITEMS.map((item) => {
@@ -861,7 +847,7 @@ export default function App() {
                                 : 'text-slate-400'
                             }`}
                           />
-                          <span>{item.label}</span>
+                          <span>{tr(lang, item.labelId, item.labelEn)}</span>
                         </span>
                         {item.id === 'queue' && queueItems.length > 0 && (
                           <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -877,7 +863,7 @@ export default function App() {
               {/* Information & Legal */}
               <div className="p-3 space-y-0.5">
                 <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                  Informasi
+                  {tr(lang, 'Informasi', 'Information')}
                 </p>
                 <button
                   type="button"
@@ -888,7 +874,7 @@ export default function App() {
                   className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
                 >
                   <Info className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span>Tentang Aplikasi</span>
+                  <span>{tr(lang, 'Tentang Aplikasi', 'About App')}</span>
                 </button>
                 <button
                   type="button"
@@ -899,7 +885,7 @@ export default function App() {
                   className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
                 >
                   <FileText className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span>Syarat dan Ketentuan</span>
+                  <span>{tr(lang, 'Syarat dan Ketentuan', 'Terms & Conditions')}</span>
                 </button>
                 <button
                   type="button"
@@ -910,7 +896,7 @@ export default function App() {
                   className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
                 >
                   <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span>Kebijakan dan Privasi</span>
+                  <span>{tr(lang, 'Kebijakan dan Privasi', 'Privacy Policy')}</span>
                 </button>
               </div>
             </div>
@@ -964,7 +950,7 @@ export default function App() {
                         isActive ? 'text-teal-700 dark:text-teal-400' : 'text-slate-400'
                       }`}
                     />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate">{tr(lang, item.labelId, item.labelEn)}</span>
                   </span>
                   {showQueueCount && (
                     <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -1012,34 +998,43 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isProcessingBatch ? (
-              <button
-                type="button"
-                onClick={handleStopBatch}
-                className="px-3.5 py-2 text-xs font-medium text-white bg-red-700 hover:bg-red-800 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-                Hentikan Proses
-              </button>
-            ) : activeTab === 'queue' ? (
-              <button
-                type="button"
-                onClick={handleStartBatch}
-                disabled={!canQuickStart}
-                className="px-3.5 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-500 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                Tandatangani Semua
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveTab('queue')}
-                className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Kembali ke Antrean
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleToggleTheme}
+              aria-label={
+                theme === 'dark'
+                  ? tr(lang, 'Ubah ke mode terang', 'Switch to light mode')
+                  : tr(lang, 'Ubah ke mode gelap', 'Switch to dark mode')
+              }
+              title={
+                theme === 'dark'
+                  ? tr(lang, 'Mode Terang', 'Light Mode')
+                  : tr(lang, 'Mode Gelap', 'Dark Mode')
+              }
+              className="px-2.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+              ) : (
+                <Moon className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {theme === 'dark'
+                  ? tr(lang, 'Terang', 'Light')
+                  : tr(lang, 'Gelap', 'Dark')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleLanguage}
+              aria-label={tr(lang, 'Terjemahkan ke Bahasa Inggris', 'Translate to Indonesian')}
+              title={tr(lang, 'Ganti bahasa (ID / EN)', 'Switch language (ID / EN)')}
+              className="px-2.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Languages className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span className="font-mono font-semibold">{lang.toUpperCase()}</span>
+            </button>
           </div>
         </header>
 
@@ -1084,14 +1079,15 @@ export default function App() {
         <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
           {activeTab === 'queue' && (
             <BatchQueueView
+              lang={lang}
               items={queueItems}
               activeCert={activeCertMaterial?.metadata ?? null}
               options={options}
               outputDirHandle={outputDirHandle}
-              folderPickerError={folderPickerError}
               isProcessingBatch={isProcessingBatch}
               history={history}
               onAddFiles={handleAddFiles}
+              onPickInputApkFolder={handlePickInputApkFolder}
               onCreateSampleApk={handleCreateSampleApk}
               onStartBatch={handleStartBatch}
               onStopBatch={handleStopBatch}
@@ -1100,12 +1096,21 @@ export default function App() {
               onDownloadItem={handleDownloadItem}
               onDownloadAllZip={handleDownloadAllZip}
               onSaveAllToFolder={handleSaveAllToFolder}
-              onPickOutputFolder={handlePickOutputFolder}
-              onPickInputApkFolder={handlePickInputApkFolder}
               onInspectItem={handleInspectItem}
-              onNavigateToCertificates={() => setActiveTab('certificates')}
-              onNavigateToOutput={() => setActiveTab('output')}
               onClearHistory={() => setHistory([])}
+            />
+          )}
+
+          {activeTab === 'inspector' && (
+            <ApkInspectorView
+              lang={lang}
+              activeCertMaterial={activeCertMaterial}
+              options={options}
+              onSendToVerify={(file) => {
+                setPendingVerifyFile(file);
+                setActiveTab('verify');
+              }}
+              onToast={(tone, message) => showToast(tone, message)}
             />
           )}
 
@@ -1127,7 +1132,7 @@ export default function App() {
                         .slice(0, 8) || 'AED',
                   }));
                 }
-                showToast('info', 'Sertifikat aktif diperbarui.');
+                showToast('info', tr(lang, 'Sertifikat aktif diperbarui.', 'Active certificate updated.'));
               }}
               onRemoveCert={handleRemoveCert}
               onRegenerateDefaultCert={handleRegenerateDefaultCert}
@@ -1160,10 +1165,11 @@ export default function App() {
       </div>
 
       {/* Info Modal (About / Terms / Privacy) */}
-      <InfoModal activeModal={infoModal} onClose={() => setInfoModal(null)} />
+      <InfoModal lang={lang} activeModal={infoModal} onClose={() => setInfoModal(null)} />
 
       {/* Exit Confirmation Dialog */}
       <ExitConfirmDialog
+        lang={lang}
         open={exitDialogOpen}
         onCancel={() => setExitDialogOpen(false)}
         onConfirmExit={handleConfirmExit}

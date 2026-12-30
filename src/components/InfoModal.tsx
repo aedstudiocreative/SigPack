@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, Info, Lock, ShieldCheck, X } from 'lucide-react';
-import { InfoModalType } from '../types';
+import { InfoModalType, LanguageMode } from '../types';
 import { DEFAULT_AED_CERT_DN } from '../lib/certManager';
+import { tr } from '../lib/i18n';
 import appIconUrl from '../assets/images/sigpack_app_icon_1797718820994.jpg';
 
 interface InfoModalProps {
+  lang?: LanguageMode;
   activeModal: InfoModalType | null;
   onClose: () => void;
 }
 
-export const InfoModal: React.FC<InfoModalProps> = ({ activeModal, onClose }) => {
+export const InfoModal: React.FC<InfoModalProps> = ({ lang = 'id', activeModal, onClose }) => {
   const currentYear = new Date().getFullYear();
   const [iconFailed, setIconFailed] = useState(false);
 
@@ -26,15 +28,15 @@ export const InfoModal: React.FC<InfoModalProps> = ({ activeModal, onClose }) =>
 
   const meta = {
     about: {
-      title: 'Tentang Aplikasi',
+      title: tr(lang, 'Tentang Aplikasi', 'About App'),
       icon: Info,
     },
     terms: {
-      title: 'Syarat dan Ketentuan',
+      title: tr(lang, 'Syarat dan Ketentuan', 'Terms & Conditions'),
       icon: FileText,
     },
     privacy: {
-      title: 'Kebijakan dan Privasi',
+      title: tr(lang, 'Kebijakan dan Privasi', 'Privacy Policy'),
       icon: Lock,
     },
   }[activeModal];

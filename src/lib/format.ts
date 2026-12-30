@@ -59,6 +59,8 @@ export function ensureSigPackFileName(
   return `${tagged}${ext}`;
 }
 
+export const APP_BRAND_SIGNATURE = 'SigPack | Aed Studio Creative';
+
 export function ensureSigPackFolderName(folderName: string): string {
   const cleaned = (folderName || '')
     .replace(/[\\/:*?"<>|]/g, '')

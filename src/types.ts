@@ -1,8 +1,10 @@
-export type WorkspaceTab = 'queue' | 'certificates' | 'output' | 'verify';
+export type WorkspaceTab = 'queue' | 'inspector' | 'certificates' | 'output' | 'verify';
 
 export type InfoModalType = 'about' | 'terms' | 'privacy';
 
 export type ThemeMode = 'light' | 'dark';
+
+export type LanguageMode = 'id' | 'en';
 
 export type OutputMode = 'folder' | 'zip' | 'individual';
 
