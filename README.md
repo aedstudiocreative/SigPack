@@ -1,4 +1,4 @@
-# SigPack — Penandatangan APK Batch
+# SigPack
 
 Aplikasi web dan Android lokal untuk menandatangani banyak file APK secara otomatis (**batch processing**) menggunakan sertifikat default **`AED.RSA`** maupun sertifikat kustom (`.p12`/`.pfx`, pasangan `.pem`/`.key`, atau sertifikat RSA baru). Seluruh proses kriptografi berjalan 100% lokal di perangkat Anda tanpa mengunggah file APK atau kunci privat ke server mana pun.
 

@@ -93,7 +93,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ lang = 'id', activeModal, 
                 </div>
                 <div>
                   <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                    SigPack — Penandatangan APK Batch
+                    SigPack
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Dikembangkan oleh Aed Studio Creative · Versi 1.0

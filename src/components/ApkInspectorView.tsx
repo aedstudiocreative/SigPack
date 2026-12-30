@@ -6,8 +6,12 @@ import {
   Download,
   FilePlus2,
   FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   Layers,
   Loader2,
+  Pencil,
   Replace,
   RotateCcw,
   Save,
@@ -27,6 +31,7 @@ import {
   ApkEntryCategory,
   ApkInspectorReport,
   isLikelyBinaryContent,
+  normalizeFolderPath,
   PendingEntryReplacement,
   readApkEntryBytes,
   rebuildAndSignApk,
@@ -132,12 +137,14 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
   const [showComponents, setShowComponents] = useState(false);
 
   // Entry explorer & editing state
+  const [explorerMode, setExplorerMode] = useState<'files' | 'folders'>('files');
   const [fileQuery, setFileQuery] = useState('');
   const [fileCategory, setFileCategory] = useState<'all' | ApkEntryCategory>('all');
   const [fileSort, setFileSort] = useState<FileSort>('size_desc');
   const [visibleLimit, setVisibleLimit] = useState(80);
   const [replacements, setReplacements] = useState<Map<string, PendingEntryReplacement>>(new Map());
   const [deletions, setDeletions] = useState<Set<string>>(new Set());
+  const [renames, setRenames] = useState<Map<string, string>>(new Map());
 
   // Modals
   const [textEditor, setTextEditor] = useState<TextEditorModalState | null>(null);
@@ -146,6 +153,10 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
   const [addMode, setAddMode] = useState<'text' | 'file'>('text');
   const [addTextContent, setAddTextContent] = useState('');
   const [addSelectedFile, setAddSelectedFile] = useState<File | null>(null);
+  const [createFolderOpen, setCreateFolderOpen] = useState(false);
+  const [newFolderPath, setNewFolderPath] = useState('assets/');
+  const [renameFolderTarget, setRenameFolderTarget] = useState<string | null>(null);
+  const [renameFolderInput, setRenameFolderInput] = useState('');
 
   // Rebuild state
   const [isRebuilding, setIsRebuilding] = useState(false);
@@ -170,6 +181,8 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
       setDraft(makeDraftFromReport(nextReport));
       setReplacements(new Map());
       setDeletions(new Set());
+      setRenames(new Map());
+      setExplorerMode('files');
       setFileQuery('');
       setFileCategory('all');
       setVisibleLimit(80);
@@ -235,7 +248,8 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
     return { patch: count > 0 ? patch : null, count };
   }, [report, draft]);
 
-  const totalPendingChanges = manifestDiff.count + replacements.size + deletions.size;
+  const totalPendingChanges =
+    manifestDiff.count + replacements.size + deletions.size + renames.size;
 
   const filteredPermissions = useMemo(() => {
     const perms = report?.manifest?.permissions ?? [];
@@ -244,12 +258,100 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
     return perms.filter((p) => p.toLowerCase().includes(q));
   }, [report, permQuery]);
 
+  // Folder summary list (both implicit path prefixes and explicit dir entries)
+  const folderSummaries = useMemo(() => {
+    if (!report) return [];
+    const q = fileQuery.trim().toLowerCase();
+    const map = new Map<
+      string,
+      {
+        path: string;
+        fileCount: number;
+        totalSize: number;
+        origCount: number;
+        deletedOrigCount: number;
+        hasNew: boolean;
+        hasRenamed: boolean;
+      }
+    >();
+
+    const ensureFolder = (folderPath: string) => {
+      let row = map.get(folderPath);
+      if (!row) {
+        row = {
+          path: folderPath,
+          fileCount: 0,
+          totalSize: 0,
+          origCount: 0,
+          deletedOrigCount: 0,
+          hasNew: false,
+          hasRenamed: false,
+        };
+        map.set(folderPath, row);
+      }
+      return row;
+    };
+
+    const addAncestors = (fullPath: string, size: number, isDir: boolean, flags: { orig?: boolean; deleted?: boolean; isNew?: boolean; isRenamed?: boolean }) => {
+      const trimmed = isDir ? fullPath.replace(/\/+$/, '') : fullPath;
+      const parts = trimmed.split('/');
+      const depth = isDir ? parts.length : parts.length - 1;
+      for (let i = 1; i <= depth; i++) {
+        const folderPath = `${parts.slice(0, i).join('/')}/`;
+        if (!folderPath || folderPath === '/') continue;
+        const row = ensureFolder(folderPath);
+        if (!isDir) {
+          row.fileCount++;
+          row.totalSize += size;
+        }
+        if (flags.orig) {
+          row.origCount++;
+          if (flags.deleted) row.deletedOrigCount++;
+        }
+        if (flags.isNew) row.hasNew = true;
+        if (flags.isRenamed) row.hasRenamed = true;
+      }
+    };
+
+    for (const e of report.entries) {
+      const effName = renames.get(e.name) ?? e.name;
+      const rep = replacements.get(e.name);
+      const isDeleted = deletions.has(e.name);
+      addAncestors(effName, rep ? rep.bytes.length : e.uncompressedSize, e.isDir, {
+        orig: true,
+        deleted: isDeleted,
+        isRenamed: effName !== e.name,
+      });
+    }
+
+    for (const [name, rep] of replacements.entries()) {
+      if (!rep.isNew) continue;
+      addAncestors(name, rep.bytes.length, name.endsWith('/'), {
+        isNew: true,
+      });
+    }
+
+    const list = Array.from(map.values()).map((row) => ({
+      ...row,
+      isAllDeleted: row.origCount > 0 && row.deletedOrigCount === row.origCount && !row.hasNew,
+      isNewOnly: row.origCount === 0 && row.hasNew,
+    }));
+
+    return list
+      .filter((row) => !q || row.path.toLowerCase().includes(q))
+      .sort((a, b) => {
+        if (a.isNewOnly !== b.isNewOnly) return a.isNewOnly ? -1 : 1;
+        return a.path.localeCompare(b.path);
+      });
+  }, [report, replacements, deletions, renames, fileQuery]);
+
   // Combined entry list (original + newly added)
   const displayedEntries = useMemo(() => {
     if (!report) return [];
     const q = fileQuery.trim().toLowerCase();
     const list: Array<{
       name: string;
+      displayName: string;
       category: ApkEntryCategory;
       method: number;
       uncompressedSize: number;
@@ -259,14 +361,26 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
       isTextExtension: boolean;
       isNew: boolean;
       isReplaced: boolean;
+      isRenamed: boolean;
       isDeleted: boolean;
     }> = [];
 
     for (const e of report.entries) {
       const rep = replacements.get(e.name);
+      const renamedTo = renames.get(e.name);
+      const displayName = renamedTo ?? e.name;
       list.push({
         name: e.name,
-        category: e.category,
+        displayName,
+        category: displayName.startsWith('assets/')
+          ? 'assets'
+          : displayName.startsWith('lib/')
+            ? 'native'
+            : displayName.startsWith('res/') || displayName === 'resources.arsc'
+              ? 'resources'
+              : displayName.startsWith('META-INF/')
+                ? 'meta'
+                : e.category,
         method: e.method,
         uncompressedSize: rep ? rep.bytes.length : e.uncompressedSize,
         compressedSize: rep ? rep.bytes.length : e.compressedSize,
@@ -275,14 +389,17 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
         isTextExtension: e.isTextExtension,
         isNew: false,
         isReplaced: Boolean(rep),
+        isRenamed: Boolean(renamedTo && renamedTo !== e.name),
         isDeleted: deletions.has(e.name),
       });
     }
 
     for (const [name, rep] of replacements.entries()) {
       if (!rep.isNew) continue;
+      const isDir = name.endsWith('/');
       list.push({
         name,
+        displayName: name,
         category: name.startsWith('assets/')
           ? 'assets'
           : name.startsWith('lib/')
@@ -294,17 +411,20 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
         uncompressedSize: rep.bytes.length,
         compressedSize: rep.bytes.length,
         aligned4: true,
-        isDir: false,
-        isTextExtension: true,
+        isDir,
+        isTextExtension: !isDir,
         isNew: true,
         isReplaced: false,
+        isRenamed: false,
         isDeleted: false,
       });
     }
 
     const filtered = list.filter((item) => {
       if (fileCategory !== 'all' && item.category !== fileCategory) return false;
-      if (q && !item.name.toLowerCase().includes(q)) return false;
+      if (q && !item.displayName.toLowerCase().includes(q) && !item.name.toLowerCase().includes(q)) {
+        return false;
+      }
       return true;
     });
 
@@ -312,11 +432,11 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
       if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
       if (fileSort === 'size_desc') return b.uncompressedSize - a.uncompressedSize;
       if (fileSort === 'size_asc') return a.uncompressedSize - b.uncompressedSize;
-      return a.name.localeCompare(b.name);
+      return a.displayName.localeCompare(b.displayName);
     });
 
     return filtered;
-  }, [report, replacements, deletions, fileCategory, fileQuery, fileSort]);
+  }, [report, replacements, deletions, renames, fileCategory, fileQuery, fileSort]);
 
   const handleOpenTextEditor = async (entryName: string) => {
     if (!report) return;
@@ -561,6 +681,178 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
     );
   };
 
+  const handleConfirmCreateFolder = () => {
+    const folderPath = normalizeFolderPath(newFolderPath);
+    if (!folderPath) {
+      onToast(
+        'error',
+        tr(
+          lang,
+          'Masukkan nama/path folder yang valid, misalnya assets/custom/.',
+          'Enter a valid folder path, e.g. assets/custom/.'
+        )
+      );
+      return;
+    }
+
+    const alreadyExists =
+      (report?.entries.some((e) => {
+        if (deletions.has(e.name)) return false;
+        const eff = renames.get(e.name) ?? e.name;
+        return eff === folderPath || eff.startsWith(folderPath);
+      }) ?? false) ||
+      Array.from(replacements.keys()).some(
+        (k) => k === folderPath || k.startsWith(folderPath)
+      );
+
+    if (alreadyExists) {
+      onToast(
+        'info',
+        tr(lang, `Folder "${folderPath}" sudah ada.`, `Folder "${folderPath}" already exists.`)
+      );
+      setCreateFolderOpen(false);
+      return;
+    }
+
+    setReplacements((prev) => {
+      const next = new Map(prev);
+      next.set(folderPath, {
+        name: folderPath,
+        bytes: new Uint8Array(0),
+        sourceLabel: tr(lang, 'folder baru', 'new folder'),
+        isNew: true,
+      });
+      return next;
+    });
+
+    setCreateFolderOpen(false);
+    setNewFolderPath('assets/');
+    setSubTab('files');
+    setExplorerMode('folders');
+    onToast(
+      'success',
+      tr(
+        lang,
+        `Folder "${folderPath}" dibuat dan masuk antrean simpan.`,
+        `Folder "${folderPath}" created and queued for rebuild.`
+      )
+    );
+  };
+
+  const handleConfirmRenameFolder = () => {
+    if (!report || !renameFolderTarget) return;
+    const oldPrefix = normalizeFolderPath(renameFolderTarget);
+    const newPrefix = normalizeFolderPath(renameFolderInput);
+
+    if (!newPrefix) {
+      onToast(
+        'error',
+        tr(lang, 'Nama folder baru tidak boleh kosong.', 'New folder name cannot be empty.')
+      );
+      return;
+    }
+    if (oldPrefix === newPrefix) {
+      setRenameFolderTarget(null);
+      return;
+    }
+
+    const nextRenames = new Map(renames);
+    let movedCount = 0;
+    for (const e of report.entries) {
+      if (e.name === 'AndroidManifest.xml') continue;
+      const currentPath = nextRenames.get(e.name) ?? e.name;
+      if (currentPath === oldPrefix || currentPath.startsWith(oldPrefix)) {
+        const suffix = currentPath.slice(oldPrefix.length);
+        const updated = `${newPrefix}${suffix}`;
+        if (updated === e.name) {
+          nextRenames.delete(e.name);
+        } else {
+          nextRenames.set(e.name, updated);
+        }
+        movedCount++;
+      }
+    }
+
+    const nextReplacements = new Map<string, PendingEntryReplacement>();
+    for (const [key, val] of replacements.entries()) {
+      if (val.isNew && (key === oldPrefix || key.startsWith(oldPrefix))) {
+        const updated = `${newPrefix}${key.slice(oldPrefix.length)}`;
+        nextReplacements.set(updated, { ...val, name: updated });
+        movedCount++;
+      } else {
+        nextReplacements.set(key, val);
+      }
+    }
+
+    setRenames(nextRenames);
+    setReplacements(nextReplacements);
+    setRenameFolderTarget(null);
+    setRenameFolderInput('');
+    onToast(
+      'success',
+      tr(
+        lang,
+        `Folder "${oldPrefix}" diubah menjadi "${newPrefix}" (${movedCount} entri).`,
+        `Folder "${oldPrefix}" renamed to "${newPrefix}" (${movedCount} entries).`
+      )
+    );
+  };
+
+  const handleToggleDeleteFolder = (folderPath: string, isCurrentlyAllDeleted: boolean) => {
+    if (!report) return;
+    const prefix = normalizeFolderPath(folderPath);
+
+    // Collect matching original entry names (never touch AndroidManifest.xml)
+    const matchingOrig: string[] = [];
+    for (const e of report.entries) {
+      if (e.name === 'AndroidManifest.xml') continue;
+      const eff = renames.get(e.name) ?? e.name;
+      if (eff === prefix || eff.startsWith(prefix)) {
+        matchingOrig.push(e.name);
+      }
+    }
+
+    // Remove newly added entries inside this folder
+    if (!isCurrentlyAllDeleted) {
+      setReplacements((prev) => {
+        let changed = false;
+        const next = new Map(prev);
+        for (const [key, val] of prev.entries()) {
+          if (val.isNew && (key === prefix || key.startsWith(prefix))) {
+            next.delete(key);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+
+    if (matchingOrig.length > 0) {
+      setDeletions((prev) => {
+        const next = new Set(prev);
+        for (const origName of matchingOrig) {
+          if (isCurrentlyAllDeleted) {
+            next.delete(origName);
+          } else {
+            next.add(origName);
+          }
+        }
+        return next;
+      });
+    }
+
+    onToast(
+      isCurrentlyAllDeleted ? 'info' : 'success',
+      isCurrentlyAllDeleted
+        ? tr(lang, `Folder "${prefix}" dipulihkan.`, `Folder "${prefix}" restored.`)
+        : tr(
+            lang,
+            `Folder "${prefix}" ditandai untuk dihapus saat rebuild.`,
+            `Folder "${prefix}" marked for deletion on rebuild.`
+          )
+    );
+  };
+
   const handleRebuildAndSign = async () => {
     if (!report) return;
     if (!activeCertMaterial) {
@@ -596,6 +888,7 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
         manifestPatch: manifestDiff.patch,
         replacements,
         deletions,
+        renames,
         material: activeCertMaterial,
         signingOptions: {
           enableV1: options.enableV1,
@@ -633,10 +926,13 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
         parts.push(tr(lang, `${res.replacedCount} ganti file`, `${res.replacedCount} replaced`));
       }
       if (res.addedCount > 0) {
-        parts.push(tr(lang, `${res.addedCount} tambah file`, `${res.addedCount} added`));
+        parts.push(tr(lang, `${res.addedCount} tambah`, `${res.addedCount} added`));
+      }
+      if (res.renamedCount > 0) {
+        parts.push(tr(lang, `${res.renamedCount} pindah/ubah nama`, `${res.renamedCount} renamed`));
       }
       if (res.deletedCount > 0) {
-        parts.push(tr(lang, `${res.deletedCount} hapus file`, `${res.deletedCount} deleted`));
+        parts.push(tr(lang, `${res.deletedCount} hapus`, `${res.deletedCount} deleted`));
       }
       const summary = parts.length > 0
         ? parts.join(', ')
@@ -682,6 +978,7 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
     setDraft(makeDraftFromReport(report));
     setReplacements(new Map());
     setDeletions(new Set());
+    setRenames(new Map());
     onToast('info', tr(lang, 'Semua perubahan tertunda dibatalkan.', 'All pending changes reverted.'));
   };
 
@@ -963,8 +1260,8 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
                   {
                     id: 'files',
                     label:
-                      replacements.size + deletions.size > 0
-                        ? `${tr(lang, 'File Explorer', 'File Explorer')} (${replacements.size + deletions.size})`
+                      replacements.size + deletions.size + renames.size > 0
+                        ? `${tr(lang, 'File Explorer', 'File Explorer')} (${replacements.size + deletions.size + renames.size})`
                         : tr(lang, 'File Explorer', 'File Explorer'),
                   },
                 ] as const
@@ -985,14 +1282,27 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
             </div>
 
             {subTab === 'files' && (
-              <button
-                type="button"
-                onClick={() => setAddModalOpen(true)}
-                className="px-3 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/50 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <FilePlus2 className="w-3.5 h-3.5" />
-                {tr(lang, 'Tambah File', 'Add File')}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewFolderPath('assets/');
+                    setCreateFolderOpen(true);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                  {tr(lang, 'Buat Folder', 'New Folder')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddModalOpen(true)}
+                  className="px-3 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 hover:bg-teal-100 dark:hover:bg-teal-900/50 rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5" />
+                  {tr(lang, 'Tambah File', 'Add File')}
+                </button>
+              </div>
             )}
           </div>
 
@@ -1517,7 +1827,32 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 min-w-[200px] sm:flex-initial">
+                  <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md">
+                    <button
+                      type="button"
+                      onClick={() => setExplorerMode('files')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        explorerMode === 'files'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {tr(lang, 'File', 'Files')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExplorerMode('folders')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        explorerMode === 'folders'
+                          ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {tr(lang, `Folder (${folderSummaries.length})`, `Folders (${folderSummaries.length})`)}
+                    </button>
+                  </div>
+
+                  <div className="relative flex-1 min-w-[190px] sm:flex-initial">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
@@ -1526,184 +1861,383 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
                         setFileQuery(e.target.value);
                         setVisibleLimit(80);
                       }}
-                      placeholder={tr(lang, 'Cari path file…', 'Search file path…')}
-                      className="w-full sm:w-60 pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-teal-600"
+                      placeholder={
+                        explorerMode === 'folders'
+                          ? tr(lang, 'Cari path folder…', 'Search folder path…')
+                          : tr(lang, 'Cari path file…', 'Search file path…')
+                      }
+                      className="w-full sm:w-56 pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-teal-600"
                     />
                   </div>
-                  <select
-                    value={fileCategory}
-                    onChange={(e) => {
-                      setFileCategory(e.target.value as 'all' | ApkEntryCategory);
-                      setVisibleLimit(80);
-                    }}
-                    className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-teal-600 cursor-pointer"
-                  >
-                    <option value="all">{tr(lang, 'Semua Kategori', 'All Categories')}</option>
-                    <option value="manifest">Manifest</option>
-                    <option value="dex">DEX</option>
-                    <option value="native">Native (.so)</option>
-                    <option value="resources">Resources</option>
-                    <option value="assets">Assets</option>
-                    <option value="meta">META-INF</option>
-                    <option value="other">{tr(lang, 'Lainnya', 'Other')}</option>
-                  </select>
-                  <select
-                    value={fileSort}
-                    onChange={(e) => setFileSort(e.target.value as FileSort)}
-                    className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-teal-600 cursor-pointer"
-                  >
-                    <option value="size_desc">{tr(lang, 'Ukuran Terbesar', 'Largest First')}</option>
-                    <option value="size_asc">{tr(lang, 'Ukuran Terkecil', 'Smallest First')}</option>
-                    <option value="name_asc">{tr(lang, 'Urut Nama (A–Z)', 'Name (A–Z)')}</option>
-                  </select>
+                  {explorerMode === 'files' && (
+                    <>
+                      <select
+                        value={fileCategory}
+                        onChange={(e) => {
+                          setFileCategory(e.target.value as 'all' | ApkEntryCategory);
+                          setVisibleLimit(80);
+                        }}
+                        className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-teal-600 cursor-pointer"
+                      >
+                        <option value="all">{tr(lang, 'Semua Kategori', 'All Categories')}</option>
+                        <option value="manifest">Manifest</option>
+                        <option value="dex">DEX</option>
+                        <option value="native">Native (.so)</option>
+                        <option value="resources">Resources</option>
+                        <option value="assets">Assets</option>
+                        <option value="meta">META-INF</option>
+                        <option value="other">{tr(lang, 'Lainnya', 'Other')}</option>
+                      </select>
+                      <select
+                        value={fileSort}
+                        onChange={(e) => setFileSort(e.target.value as FileSort)}
+                        className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-teal-600 cursor-pointer"
+                      >
+                        <option value="size_desc">{tr(lang, 'Ukuran Terbesar', 'Largest First')}</option>
+                        <option value="size_asc">{tr(lang, 'Ukuran Terkecil', 'Smallest First')}</option>
+                        <option value="name_asc">{tr(lang, 'Urut Nama (A–Z)', 'Name (A–Z)')}</option>
+                      </select>
+                    </>
+                  )}
                 </div>
                 <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {displayedEntries.length} {tr(lang, 'entri', 'entries')}
+                  {explorerMode === 'folders'
+                    ? `${folderSummaries.length} ${tr(lang, 'folder', 'folders')}`
+                    : `${displayedEntries.length} ${tr(lang, 'entri', 'entries')}`}
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-slate-500 dark:text-slate-400 font-medium">
-                      <th className="py-2.5 pl-5 pr-3">{tr(lang, 'Path File', 'File Path')}</th>
-                      <th className="py-2.5 px-3 text-right whitespace-nowrap">{tr(lang, 'Ukuran', 'Size')}</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">{tr(lang, 'Status', 'Status')}</th>
-                      <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">{tr(lang, 'Aksi', 'Actions')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {displayedEntries.slice(0, visibleLimit).map((item) => (
-                      <tr
-                        key={item.name}
-                        className={
-                          item.isDeleted
-                            ? 'bg-red-50/50 dark:bg-red-950/20'
-                            : item.isNew
-                              ? 'bg-emerald-50/50 dark:bg-emerald-950/20'
-                              : item.isReplaced
-                                ? 'bg-amber-50/50 dark:bg-amber-950/20'
-                                : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
-                        }
-                      >
-                        <td className="py-2.5 pl-5 pr-3 min-w-[220px]">
-                          <div
-                            className={`font-mono truncate max-w-md ${
-                              item.isDeleted
-                                ? 'line-through text-red-700 dark:text-red-400'
-                                : 'text-slate-900 dark:text-slate-100'
-                            }`}
-                            title={item.name}
+              {explorerMode === 'folders' ? (
+                <div className="overflow-x-auto">
+                  {folderSummaries.length === 0 ? (
+                    <div className="px-6 py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                      {tr(lang, 'Tidak ada folder ditemukan.', 'No folders found.')}
+                    </div>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-slate-500 dark:text-slate-400 font-medium">
+                          <th className="py-2.5 pl-5 pr-3">{tr(lang, 'Path Folder', 'Folder Path')}</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">{tr(lang, 'Isi File', 'Files')}</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">{tr(lang, 'Ukuran', 'Size')}</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{tr(lang, 'Status', 'Status')}</th>
+                          <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">{tr(lang, 'Aksi', 'Actions')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {folderSummaries.map((folder) => (
+                          <tr
+                            key={folder.path}
+                            className={
+                              folder.isAllDeleted
+                                ? 'bg-red-50/50 dark:bg-red-950/20'
+                                : folder.isNewOnly
+                                  ? 'bg-emerald-50/50 dark:bg-emerald-950/20'
+                                  : folder.hasRenamed
+                                    ? 'bg-amber-50/50 dark:bg-amber-950/20'
+                                    : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                            }
                           >
-                            {item.name}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {item.isDir ? '—' : formatBytes(item.uncompressedSize)}
-                        </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          {item.isDeleted ? (
-                            <span className="text-red-700 dark:text-red-400 font-medium">
-                              {tr(lang, 'Akan dihapus', 'To delete')}
-                            </span>
-                          ) : item.isNew ? (
-                            <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                              {tr(lang, 'File baru', 'New file')}
-                            </span>
-                          ) : item.isReplaced ? (
-                            <span className="text-amber-700 dark:text-amber-400 font-medium">
-                              {tr(lang, 'Diubah', 'Modified')}
-                            </span>
-                          ) : (
-                            <span className="text-slate-500 dark:text-slate-400">
-                              {item.method === 0 ? 'Stored' : 'Deflate'}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">
-                          {!item.isDir && (
-                            <div className="inline-flex items-center gap-0.5">
-                              {!item.isDeleted && item.isTextExtension && (
+                            <td className="py-2.5 pl-5 pr-3 min-w-[200px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFileQuery(folder.path);
+                                  setFileCategory('all');
+                                  setExplorerMode('files');
+                                }}
+                                className={`inline-flex items-center gap-2 font-mono text-left cursor-pointer hover:underline ${
+                                  folder.isAllDeleted
+                                    ? 'line-through text-red-700 dark:text-red-400'
+                                    : 'text-slate-900 dark:text-slate-100'
+                                }`}
+                                title={folder.path}
+                              >
+                                <Folder className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                                <span className="truncate max-w-md">{folder.path}</span>
+                              </button>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {folder.fileCount}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {formatBytes(folder.totalSize)}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              {folder.isAllDeleted ? (
+                                <span className="text-red-700 dark:text-red-400 font-medium">
+                                  {tr(lang, 'Akan dihapus', 'To delete')}
+                                </span>
+                              ) : folder.isNewOnly ? (
+                                <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                  {tr(lang, 'Folder baru', 'New folder')}
+                                </span>
+                              ) : folder.hasRenamed ? (
+                                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                  {tr(lang, 'Diubah nama', 'Renamed')}
+                                </span>
+                              ) : folder.deletedOrigCount > 0 ? (
+                                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                  {tr(lang, `${folder.deletedOrigCount} dihapus`, `${folder.deletedOrigCount} deleted`)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 dark:text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-0.5">
                                 <button
                                   type="button"
-                                  onClick={() => void handleOpenTextEditor(item.name)}
-                                  title={tr(lang, 'Edit sebagai teks', 'Edit as text')}
+                                  onClick={() => {
+                                    setFileQuery(folder.path);
+                                    setFileCategory('all');
+                                    setExplorerMode('files');
+                                  }}
+                                  title={tr(lang, 'Buka isi folder', 'Open folder')}
                                   className="p-1.5 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded cursor-pointer"
                                 >
-                                  <Code2 className="w-3.5 h-3.5" />
+                                  <FolderOpen className="w-3.5 h-3.5" />
                                 </button>
-                              )}
-                              {!item.isDeleted && (
+                                {!folder.isAllDeleted && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setAddTargetPath(folder.path);
+                                        setAddModalOpen(true);
+                                      }}
+                                      title={tr(lang, 'Tambah file ke folder ini', 'Add file to folder')}
+                                      className="p-1.5 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded cursor-pointer"
+                                    >
+                                      <FilePlus2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRenameFolderTarget(folder.path);
+                                        setRenameFolderInput(folder.path);
+                                      }}
+                                      title={tr(lang, 'Ubah nama / pindah folder', 'Rename / move folder')}
+                                      className="p-1.5 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded cursor-pointer"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => handleTriggerReplace(item.name)}
-                                  title={tr(lang, 'Ganti dengan file lokal', 'Replace with local file')}
-                                  className="p-1.5 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded cursor-pointer"
-                                >
-                                  <Replace className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {!item.isNew && !item.isDeleted && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleExtractEntry(item.name)}
-                                  title={tr(lang, 'Ekstrak / unduh file', 'Extract / download file')}
-                                  className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded cursor-pointer"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {item.isReplaced && !item.isNew && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUndoReplacement(item.name)}
-                                  title={tr(lang, 'Batalkan perubahan', 'Revert change')}
-                                  className="p-1.5 text-amber-600 hover:text-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded cursor-pointer"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {item.name !== 'AndroidManifest.xml' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleDelete(item.name)}
+                                  onClick={() => handleToggleDeleteFolder(folder.path, folder.isAllDeleted)}
                                   title={
-                                    item.isDeleted
-                                      ? tr(lang, 'Pulihkan file', 'Restore file')
-                                      : tr(lang, 'Hapus file', 'Delete file')
+                                    folder.isAllDeleted
+                                      ? tr(lang, 'Pulihkan folder', 'Restore folder')
+                                      : tr(lang, 'Hapus folder & seluruh isinya', 'Delete folder & contents')
                                   }
                                   className={`p-1.5 rounded cursor-pointer ${
-                                    item.isDeleted
+                                    folder.isAllDeleted
                                       ? 'text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40'
                                       : 'text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40'
                                   }`}
                                 >
-                                  {item.isDeleted ? <RotateCcw className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                  {folder.isAllDeleted ? <RotateCcw className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}
                                 </button>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {displayedEntries.length > visibleLimit && (
-                <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit((n) => n + 100)}
-                    className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
-                  >
-                    {tr(
-                      lang,
-                      `Tampilkan lebih banyak (${displayedEntries.length - visibleLimit} tersisa)`,
-                      `Show more (${displayedEntries.length - visibleLimit} remaining)`
-                    )}
-                  </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-slate-500 dark:text-slate-400 font-medium">
+                          <th className="py-2.5 pl-5 pr-3">{tr(lang, 'Path File', 'File Path')}</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">{tr(lang, 'Ukuran', 'Size')}</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">{tr(lang, 'Status', 'Status')}</th>
+                          <th className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">{tr(lang, 'Aksi', 'Actions')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {displayedEntries.slice(0, visibleLimit).map((item) => (
+                          <tr
+                            key={item.name}
+                            className={
+                              item.isDeleted
+                                ? 'bg-red-50/50 dark:bg-red-950/20'
+                                : item.isNew
+                                  ? 'bg-emerald-50/50 dark:bg-emerald-950/20'
+                                  : item.isReplaced || item.isRenamed
+                                    ? 'bg-amber-50/50 dark:bg-amber-950/20'
+                                    : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                            }
+                          >
+                            <td className="py-2.5 pl-5 pr-3 min-w-[220px]">
+                              <div
+                                className={`font-mono truncate max-w-md flex items-center gap-1.5 ${
+                                  item.isDeleted
+                                    ? 'line-through text-red-700 dark:text-red-400'
+                                    : 'text-slate-900 dark:text-slate-100'
+                                }`}
+                                title={item.displayName}
+                              >
+                                {item.isDir && <Folder className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />}
+                                <span className="truncate">{item.displayName}</span>
+                              </div>
+                              {item.isRenamed && (
+                                <div className="text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate max-w-md">
+                                  {tr(lang, 'dari', 'from')} {item.name}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {item.isDir ? '—' : formatBytes(item.uncompressedSize)}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              {item.isDeleted ? (
+                                <span className="text-red-700 dark:text-red-400 font-medium">
+                                  {tr(lang, 'Akan dihapus', 'To delete')}
+                                </span>
+                              ) : item.isNew ? (
+                                <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                  {item.isDir
+                                    ? tr(lang, 'Folder baru', 'New folder')
+                                    : tr(lang, 'File baru', 'New file')}
+                                </span>
+                              ) : item.isReplaced ? (
+                                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                  {tr(lang, 'Diubah', 'Modified')}
+                                </span>
+                              ) : item.isRenamed ? (
+                                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                  {tr(lang, 'Dipindah', 'Moved')}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {item.isDir ? 'Folder' : item.method === 0 ? 'Stored' : 'Deflate'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pl-3 pr-5 text-right whitespace-nowrap">
+                              {item.isDir ? (
+                                <div className="inline-flex items-center gap-0.5">
+                                  {!item.isDeleted && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRenameFolderTarget(item.displayName);
+                                        setRenameFolderInput(item.displayName);
+                                      }}
+                                      title={tr(lang, 'Ubah nama folder', 'Rename folder')}
+                                      className="p-1.5 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded cursor-pointer"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleDeleteFolder(item.displayName, item.isDeleted)}
+                                    title={
+                                      item.isDeleted
+                                        ? tr(lang, 'Pulihkan folder', 'Restore folder')
+                                        : tr(lang, 'Hapus folder', 'Delete folder')
+                                    }
+                                    className={`p-1.5 rounded cursor-pointer ${
+                                      item.isDeleted
+                                        ? 'text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40'
+                                        : 'text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40'
+                                    }`}
+                                  >
+                                    {item.isDeleted ? <RotateCcw className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-0.5">
+                                  {!item.isDeleted && item.isTextExtension && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleOpenTextEditor(item.name)}
+                                      title={tr(lang, 'Edit sebagai teks', 'Edit as text')}
+                                      className="p-1.5 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded cursor-pointer"
+                                    >
+                                      <Code2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {!item.isDeleted && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTriggerReplace(item.name)}
+                                      title={tr(lang, 'Ganti dengan file lokal', 'Replace with local file')}
+                                      className="p-1.5 text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded cursor-pointer"
+                                    >
+                                      <Replace className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {!item.isNew && !item.isDeleted && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleExtractEntry(item.name)}
+                                      title={tr(lang, 'Ekstrak / unduh file', 'Extract / download file')}
+                                      className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded cursor-pointer"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {item.isReplaced && !item.isNew && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUndoReplacement(item.name)}
+                                      title={tr(lang, 'Batalkan perubahan', 'Revert change')}
+                                      className="p-1.5 text-amber-600 hover:text-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded cursor-pointer"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {item.name !== 'AndroidManifest.xml' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleDelete(item.name)}
+                                      title={
+                                        item.isDeleted
+                                          ? tr(lang, 'Pulihkan file', 'Restore file')
+                                          : tr(lang, 'Hapus file', 'Delete file')
+                                      }
+                                      className={`p-1.5 rounded cursor-pointer ${
+                                        item.isDeleted
+                                          ? 'text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40'
+                                          : 'text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40'
+                                      }`}
+                                    >
+                                      {item.isDeleted ? <RotateCcw className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {displayedEntries.length > visibleLimit && (
+                    <div className="px-5 py-3 border-t border-slate-200 dark:border-slate-800 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLimit((n) => n + 100)}
+                        className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+                      >
+                        {tr(
+                          lang,
+                          `Tampilkan lebih banyak (${displayedEntries.length - visibleLimit} tersisa)`,
+                          `Show more (${displayedEntries.length - visibleLimit} remaining)`
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1872,6 +2406,156 @@ export const ApkInspectorView: React.FC<ApkInspectorViewProps> = ({
                 className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
               >
                 {tr(lang, 'Tambahkan', 'Add File')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Folder Modal */}
+      {createFolderOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={tr(lang, 'Buat Folder Baru', 'Create New Folder')}
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 backdrop-blur-[1px]"
+            onClick={() => setCreateFolderOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <FolderPlus className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {tr(lang, 'Buat Folder Baru', 'Create New Folder')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateFolderOpen(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 rounded-md cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {tr(lang, 'Path Folder di dalam APK', 'Folder Path inside APK')}
+                </span>
+                <input
+                  type="text"
+                  value={newFolderPath}
+                  onChange={(e) => setNewFolderPath(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleConfirmCreateFolder();
+                  }}
+                  placeholder="assets/custom/"
+                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-teal-600"
+                />
+              </label>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                {tr(
+                  lang,
+                  'Contoh: assets/data/, res/raw/, atau custom/config/. Folder otomatis disimpan ke struktur ZIP/APK saat rebuild.',
+                  'Example: assets/data/, res/raw/, or custom/config/. The folder is saved into the APK structure on rebuild.'
+                )}
+              </p>
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateFolderOpen(false)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md cursor-pointer"
+              >
+                {tr(lang, 'Batal', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCreateFolder}
+                className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
+              >
+                {tr(lang, 'Buat Folder', 'Create Folder')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rename / Edit Folder Modal */}
+      {renameFolderTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={tr(lang, 'Ubah Nama Folder', 'Rename Folder')}
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 backdrop-blur-[1px]"
+            onClick={() => setRenameFolderTarget(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {tr(lang, 'Ubah Nama / Pindah Folder', 'Rename / Move Folder')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenameFolderTarget(null)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 rounded-md cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {tr(lang, 'Folder asal:', 'Original folder:')}{' '}
+                <span className="font-mono text-slate-800 dark:text-slate-200">{renameFolderTarget}</span>
+              </div>
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {tr(lang, 'Path Folder Baru', 'New Folder Path')}
+                </span>
+                <input
+                  type="text"
+                  value={renameFolderInput}
+                  onChange={(e) => setRenameFolderInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleConfirmRenameFolder();
+                  }}
+                  placeholder="assets/nama-baru/"
+                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-slate-800/70 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-teal-600"
+                />
+              </label>
+              <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-relaxed">
+                {tr(
+                  lang,
+                  'Seluruh file dan subfolder di dalamnya ikut dipindahkan secara otomatis saat Simpan & Sign Ulang.',
+                  'All files and subfolders inside will be moved automatically on Save & Re-Sign.'
+                )}
+              </p>
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRenameFolderTarget(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-md cursor-pointer"
+              >
+                {tr(lang, 'Batal', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmRenameFolder}
+                className="px-4 py-2 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md cursor-pointer"
+              >
+                {tr(lang, 'Terapkan', 'Apply')}
               </button>
             </div>
           </div>

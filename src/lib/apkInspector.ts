@@ -84,6 +84,7 @@ export interface RebuildAndSignParams {
   manifestPatch: ManifestPatchRequest | null;
   replacements: Map<string, PendingEntryReplacement>;
   deletions: Set<string>;
+  renames?: Map<string, string>;
   material: ActiveSigningMaterial;
   signingOptions: {
     enableV1: boolean;
@@ -104,6 +105,19 @@ export interface RebuildAndSignResult extends SignApkResult {
   replacedCount: number;
   addedCount: number;
   deletedCount: number;
+  renamedCount: number;
+}
+
+const utf8Encoder = new TextEncoder();
+
+export function normalizeFolderPath(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+/, '');
+  if (!cleaned) return '';
+  return cleaned.endsWith('/') ? cleaned : `${cleaned}/`;
 }
 
 const TEXT_EXT_RE = /\.(txt|json|properties|cfg|conf|ini|md|csv|tsv|html|htm|js|mjs|css|svg|MF|SF|pem|crt|cer|yml|yaml|toml|pro|version|kotlin_module|xml)$/i;
@@ -265,6 +279,7 @@ export async function rebuildAndSignApk(
     manifestPatch,
     replacements,
     deletions,
+    renames,
     material,
     signingOptions,
     outputFileName,
@@ -278,6 +293,7 @@ export async function rebuildAndSignApk(
   let replacedCount = 0;
   let addedCount = 0;
   let deletedCount = 0;
+  let renamedCount = 0;
 
   const nextEntries: ZipEntryRaw[] = [];
   const handledReplacementNames = new Set<string>();
@@ -294,30 +310,43 @@ export async function rebuildAndSignApk(
       continue;
     }
 
+    let entryToPush: ZipEntryRaw = original;
     const rep = replacements.get(original.name);
     if (rep) {
       handledReplacementNames.add(original.name);
       replacedCount++;
-      nextEntries.push(await replaceEntryData(original, rep.bytes));
-      continue;
-    }
-
-    if (original.name === 'AndroidManifest.xml' && manifestPatch) {
+      entryToPush = await replaceEntryData(original, rep.bytes);
+    } else if (original.name === 'AndroidManifest.xml' && manifestPatch) {
       const rawManifest = await inflateEntryData(original);
       const patched = patchAndroidManifestFull(rawManifest, manifestPatch);
       if (patched.changed) {
         appliedManifestChanges = patched.changes;
-        nextEntries.push(await replaceEntryData(original, patched.bytes));
-        continue;
+        entryToPush = await replaceEntryData(original, patched.bytes);
       }
     }
 
-    nextEntries.push(original);
+    const renamedTo =
+      original.name !== 'AndroidManifest.xml' ? renames?.get(original.name) : undefined;
+    if (renamedTo && renamedTo !== original.name) {
+      entryToPush = {
+        ...entryToPush,
+        name: renamedTo,
+        nameBytes: utf8Encoder.encode(renamedTo),
+      };
+      renamedCount++;
+    }
+
+    nextEntries.push(entryToPush);
   }
 
-  // Append newly added entries
+  // Append newly added entries (files and explicit folder entries)
   for (const [name, rep] of replacements.entries()) {
     if (handledReplacementNames.has(name) || deletions.has(name)) continue;
+    if (name.endsWith('/')) {
+      nextEntries.push(createStoredEntry(name, new Uint8Array(0)));
+      addedCount++;
+      continue;
+    }
     const baseEntry = createStoredEntry(name, rep.bytes);
     const shouldCompress = TEXT_EXT_RE.test(name) || /\.(dex|js|css|json|txt)$/i.test(name);
     if (shouldCompress) {
@@ -365,5 +394,6 @@ export async function rebuildAndSignApk(
     replacedCount,
     addedCount,
     deletedCount,
+    renamedCount,
   };
 }
