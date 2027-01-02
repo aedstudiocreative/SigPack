@@ -13,7 +13,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -155,7 +155,21 @@ jobs:
             npm install --legacy-peer-deps
           fi
 
+      - name: Compute app version
+        shell: bash
+        run: |
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$((100 + RUN_NUM))
+          VERSION_NAME="1.0.${RUN_NUM}"
+          echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Resolved version: v${VERSION_NAME} (code ${VERSION_CODE})"
+
       - name: Build web bundle (Vite)
+        env:
+          VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_APP_VERSION: ${{ env.APP_VERSION_NAME }}
+          VITE_APP_VERSION_CODE: ${{ env.APP_VERSION_CODE }}
         run: npm run build
 
       - name: Install Capacitor 8 Android tooling
@@ -187,11 +201,8 @@ jobs:
       - name: Update compileSdk/targetSdk & auto-increment version
         shell: bash
         run: |
-          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
-          VERSION_CODE=$((100 + RUN_NUM))
-          VERSION_NAME="1.0.${RUN_NUM}"
-          echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
-          echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          VERSION_CODE="${APP_VERSION_CODE:-101}"
+          VERSION_NAME="${APP_VERSION_NAME:-1.0.1}"
 
           VC="$VERSION_CODE" VN="$VERSION_NAME" TARGET_SDK="${TARGET_ANDROID_SDK:-36}" node -e '
             const fs = require("fs");
@@ -378,3 +389,34 @@ jobs:
           name: SigPack-AED-signed-apk
           path: ${{ env.SIGNED_APK_PATH }}
           retention-days: 30
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${APP_VERSION_NAME}"
+          TITLE="SigPack ${TAG}"
+          APK_FILE="${SIGNED_APK_PATH}"
+          NOTES_FILE="$(mktemp)"
+          cat > "$NOTES_FILE" <<EOF
+          Rilis otomatis SigPack ${TAG} (${GITHUB_REPOSITORY}).
+
+          - Target SDK: Android API ${TARGET_ANDROID_SDK}
+          - Skema Tanda Tangan: v1 + v2 + v3 (zipalign 4-byte, AED.RSA)
+          - Versi Build: \`${TAG}\` (versionCode \`${APP_VERSION_CODE}\`)
+
+          SigPack | Aed Studio Creative
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG sudah ada, mengunggah ulang asset APK..."
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            echo "Membuat GitHub Release $TAG..."
+            gh release create "$TAG" "$APK_FILE" \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --latest
+          fi
+          rm -f "$NOTES_FILE"

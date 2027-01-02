@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUpCircle,
   CheckCircle2,
   FileText,
   FolderCog,
@@ -58,7 +59,20 @@ import { CertificatesView } from './components/CertificatesView';
 import { OutputSettingsView } from './components/OutputSettingsView';
 import { VerifyApkView } from './components/VerifyApkView';
 import { InfoModal } from './components/InfoModal';
+import { UpdateModal } from './components/UpdateModal';
 import { ExitConfirmDialog } from './components/ExitConfirmDialog';
+import {
+  checkGitHubReleaseUpdate,
+  formatVersionTag,
+  getCurrentAppVersion,
+  getEffectiveGitHubRepo,
+  loadCachedUpdateResult,
+  loadUpdateSettings,
+  saveUpdateSettings,
+  shouldAutoCheckForUpdate,
+  UpdateCheckResult,
+  UpdateSettings,
+} from './lib/updateChecker';
 
 interface ToastNotice {
   id: string;
@@ -88,6 +102,13 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [infoModal, setInfoModal] = useState<InfoModalType | null>(null);
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateSettings, setUpdateSettings] = useState<UpdateSettings>(() => loadUpdateSettings());
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(() =>
+    loadCachedUpdateResult()
+  );
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
+  const updateAbortRef = useRef<AbortController | null>(null);
   const [theme, setTheme] = useState<ThemeMode>(() => loadThemeMode());
   const [lang, setLang] = useState<LanguageMode>(() => loadLanguageMode());
 
@@ -113,6 +134,7 @@ export default function App() {
   // Refs for popstate handler so listener never needs to re-bind unnecessarily
   const menuOpenRef = useRef(menuOpen);
   const infoModalRef = useRef(infoModal);
+  const updateModalOpenRef = useRef(updateModalOpen);
   const exitDialogOpenRef = useRef(exitDialogOpen);
   useEffect(() => {
     menuOpenRef.current = menuOpen;
@@ -120,6 +142,9 @@ export default function App() {
   useEffect(() => {
     infoModalRef.current = infoModal;
   }, [infoModal]);
+  useEffect(() => {
+    updateModalOpenRef.current = updateModalOpen;
+  }, [updateModalOpen]);
   useEffect(() => {
     exitDialogOpenRef.current = exitDialogOpen;
   }, [exitDialogOpen]);
@@ -154,7 +179,94 @@ export default function App() {
   }, [history]);
 
   useEffect(() => {
+    saveUpdateSettings(updateSettings);
+  }, [updateSettings]);
+
+  const currentAppVersion = getCurrentAppVersion();
+  const effectiveGitHubRepo = getEffectiveGitHubRepo(updateSettings);
+
+  const handleSaveUpdateSettings = useCallback((patch: Partial<UpdateSettings>) => {
+    setUpdateSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleCheckForUpdate = useCallback(
+    async (repoOverride?: string, silent = false) => {
+      const targetRepo = (repoOverride ?? getEffectiveGitHubRepo(updateSettings)).trim();
+      updateAbortRef.current?.abort();
+      const controller = new AbortController();
+      updateAbortRef.current = controller;
+
+      setIsCheckingUpdate(true);
+      try {
+        const res = await checkGitHubReleaseUpdate(targetRepo, lang, controller.signal);
+        if (controller.signal.aborted) return;
+        setUpdateResult(res);
+        setUpdateSettings((prev) => ({ ...prev, lastCheckedAt: res.checkedAt }));
+
+        if (!silent) {
+          if (res.status === 'update_available') {
+            showToast(
+              'info',
+              tr(
+                lang,
+                `Pembaruan tersedia: ${formatVersionTag(res.latestVersion)}.`,
+                `Update available: ${formatVersionTag(res.latestVersion)}.`
+              )
+            );
+          } else if (res.status === 'up_to_date') {
+            showToast(
+              'success',
+              tr(
+                lang,
+                `SigPack ${formatVersionTag(res.currentVersion)} sudah versi terbaru.`,
+                `SigPack ${formatVersionTag(res.currentVersion)} is up to date.`
+              )
+            );
+          }
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      } finally {
+        if (updateAbortRef.current === controller) {
+          setIsCheckingUpdate(false);
+        }
+      }
+    },
+    [lang, showToast, updateSettings]
+  );
+
+  const handleDismissUpdateVersion = useCallback(
+    (tag: string) => {
+      setUpdateSettings((prev) => ({ ...prev, dismissedTag: tag }));
+      setUpdateModalOpen(false);
+      showToast(
+        'info',
+        tr(
+          lang,
+          `Pemberitahuan versi ${formatVersionTag(tag)} dilewati.`,
+          `Notification for ${formatVersionTag(tag)} skipped.`
+        )
+      );
+    },
+    [lang, showToast]
+  );
+
+  // Automatic silent check against GitHub Releases on startup (respects 30-min interval)
+  const autoCheckTriggeredRef = useRef(false);
+  useEffect(() => {
+    if (autoCheckTriggeredRef.current) return;
+    autoCheckTriggeredRef.current = true;
+    const initialSettings = loadUpdateSettings();
+    if (!shouldAutoCheckForUpdate(initialSettings)) return;
+    const timer = window.setTimeout(() => {
+      void handleCheckForUpdate(getEffectiveGitHubRepo(initialSettings), true);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [handleCheckForUpdate]);
+
+  useEffect(() => {
     return () => {
+      updateAbortRef.current?.abort();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
@@ -193,6 +305,10 @@ export default function App() {
     };
 
     win.__sigpackCloseOverlay = () => {
+      if (updateModalOpenRef.current) {
+        setUpdateModalOpen(false);
+        return true;
+      }
       if (infoModalRef.current) {
         setInfoModal(null);
         return true;
@@ -780,6 +896,12 @@ export default function App() {
     ? tr(lang, activeNavItem.labelId, activeNavItem.labelEn)
     : tr(lang, 'Antrean Batch', 'Batch Queue');
 
+  const hasAvailableUpdate = Boolean(
+    updateResult?.status === 'update_available' &&
+      updateResult.latestVersion &&
+      updateResult.latestVersion !== updateSettings.dismissedTag
+  );
+
   return (
     <div className="min-h-screen flex bg-[#F6F7F9] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
       {/* Hamburger 3-line Menu Slide-over Drawer (available on mobile & desktop) */}
@@ -865,6 +987,32 @@ export default function App() {
                 <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
                   {tr(lang, 'Informasi', 'Information')}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setUpdateModalOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between gap-2.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <ArrowUpCircle
+                      className={`w-4 h-4 shrink-0 ${
+                        hasAvailableUpdate
+                          ? 'text-teal-700 dark:text-teal-400'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{tr(lang, 'Cek Pembaruan', 'Check Updates')}</span>
+                  </span>
+                  {hasAvailableUpdate ? (
+                    <span className="w-2 h-2 rounded-full bg-teal-600 dark:bg-teal-400 shrink-0" />
+                  ) : (
+                    <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 shrink-0">
+                      {formatVersionTag(currentAppVersion)}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -981,10 +1129,16 @@ export default function App() {
               type="button"
               onClick={() => setMenuOpen(true)}
               aria-label="Buka menu 3 garis"
-              title="Menu aplikasi, mode gelap, dan informasi"
-              className="p-2 -ml-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md cursor-pointer transition-colors shrink-0"
+              title="Menu aplikasi, pembaruan, dan informasi"
+              className="relative p-2 -ml-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md cursor-pointer transition-colors shrink-0"
             >
               <Menu className="w-5 h-5" />
+              {hasAvailableUpdate && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-teal-600 dark:bg-teal-400"
+                />
+              )}
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0 whitespace-nowrap">
               <span className="text-slate-500 dark:text-slate-400 hidden sm:inline">SigPack</span>
@@ -1037,6 +1191,39 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {/* Subtle GitHub Release update notification strip */}
+        {hasAvailableUpdate && updateResult?.latestVersion && (
+          <div className="bg-teal-50 dark:bg-teal-950/50 border-b border-teal-200 dark:border-teal-800/70 px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0 text-teal-900 dark:text-teal-200">
+              <ArrowUpCircle className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span className="truncate">
+                {tr(
+                  lang,
+                  `Versi baru tersedia: ${formatVersionTag(updateResult.latestVersion)} (saat ini ${formatVersionTag(currentAppVersion)})`,
+                  `New version available: ${formatVersionTag(updateResult.latestVersion)} (current ${formatVersionTag(currentAppVersion)})`
+                )}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="px-2.5 py-1 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {tr(lang, 'Lihat & Unduh', 'View & Download')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDismissUpdateVersion(updateResult.latestVersion!)}
+                aria-label={tr(lang, 'Tutup pemberitahuan update', 'Dismiss update notice')}
+                className="p-1 text-teal-700/70 hover:text-teal-900 dark:text-teal-300/70 dark:hover:text-teal-100 rounded cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Active Toast Feedback */}
         {toast && (
@@ -1166,6 +1353,23 @@ export default function App() {
 
       {/* Info Modal (About / Terms / Privacy) */}
       <InfoModal lang={lang} activeModal={infoModal} onClose={() => setInfoModal(null)} />
+
+      {/* GitHub Release Update Modal */}
+      <UpdateModal
+        lang={lang}
+        open={updateModalOpen}
+        currentVersion={currentAppVersion}
+        settings={updateSettings}
+        effectiveRepo={effectiveGitHubRepo}
+        result={updateResult}
+        isChecking={isCheckingUpdate}
+        onClose={() => setUpdateModalOpen(false)}
+        onCheckNow={(repoOverride) => {
+          void handleCheckForUpdate(repoOverride, false);
+        }}
+        onSaveSettings={handleSaveUpdateSettings}
+        onDismissVersion={handleDismissUpdateVersion}
+      />
 
       {/* Exit Confirmation Dialog */}
       <ExitConfirmDialog

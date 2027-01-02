@@ -51,8 +51,15 @@ jobs:
           elif [[ "$BASE_PATH" != */ ]]; then
             BASE_PATH="${BASE_PATH}/"
           fi
-          echo "Building with VITE_BASE_PATH=$BASE_PATH"
-          VITE_BASE_PATH="$BASE_PATH" npm run build
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$((100 + RUN_NUM))
+          VERSION_NAME="1.0.${RUN_NUM}"
+          echo "Building with VITE_BASE_PATH=$BASE_PATH, VITE_GITHUB_REPO=${{ github.repository }}, VITE_APP_VERSION=$VERSION_NAME"
+          VITE_BASE_PATH="$BASE_PATH" \
+          VITE_GITHUB_REPO="${{ github.repository }}" \
+          VITE_APP_VERSION="$VERSION_NAME" \
+          VITE_APP_VERSION_CODE="$VERSION_CODE" \
+          npm run build
 
       - name: Prepare SPA fallback & disable Jekyll
         run: |

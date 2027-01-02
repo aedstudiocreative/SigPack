@@ -777,5 +777,60 @@ public class MainActivity extends BridgeActivity {
         public void abortSave(String transferId) {
             cleanupTransfer(transferId, true);
         }
+
+        @JavascriptInterface
+        public String getAppVersionName() {
+            try {
+                android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.versionName != null ? info.versionName : "1.0.0";
+            } catch (Exception e) {
+                return "1.0.0";
+            }
+        }
+
+        @JavascriptInterface
+        public int getAppVersionCode() {
+            try {
+                android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    return (int) info.getLongVersionCode();
+                }
+                return info.versionCode;
+            } catch (Exception e) {
+                return 100;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean openExternalUrl(String url) {
+            if (url == null || url.trim().isEmpty()) return false;
+            try {
+                Uri uri = Uri.parse(url.trim());
+                String scheme = uri.getScheme();
+                String host = uri.getHost();
+                if (!"https".equalsIgnoreCase(scheme) || host == null) {
+                    return false;
+                }
+                String lowerHost = host.toLowerCase();
+                boolean allowed = lowerHost.equals("github.com")
+                        || lowerHost.equals("www.github.com")
+                        || lowerHost.equals("githubusercontent.com")
+                        || lowerHost.endsWith(".githubusercontent.com");
+                if (!allowed) return false;
+
+                Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(intent);
+                    } catch (Exception ignored) {
+                        // no browser available
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
     }
 }

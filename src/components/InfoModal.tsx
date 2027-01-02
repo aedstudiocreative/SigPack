@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FileText, Info, Lock, ShieldCheck, X } from 'lucide-react';
 import { InfoModalType, LanguageMode } from '../types';
 import { DEFAULT_AED_CERT_DN } from '../lib/certManager';
+import { formatVersionTag, getCurrentAppVersion } from '../lib/updateChecker';
 import { tr } from '../lib/i18n';
 import appIconUrl from '../assets/images/sigpack_app_icon_1797718820994.jpg';
 
@@ -13,6 +14,7 @@ interface InfoModalProps {
 
 export const InfoModal: React.FC<InfoModalProps> = ({ lang = 'id', activeModal, onClose }) => {
   const currentYear = new Date().getFullYear();
+  const appVersion = formatVersionTag(getCurrentAppVersion());
   const [iconFailed, setIconFailed] = useState(false);
 
   useEffect(() => {
@@ -96,7 +98,7 @@ export const InfoModal: React.FC<InfoModalProps> = ({ lang = 'id', activeModal, 
                     SigPack
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Dikembangkan oleh Aed Studio Creative · Versi 1.0
+                    {tr(lang, 'Dikembangkan oleh Aed Studio Creative', 'Developed by Aed Studio Creative')} · {appVersion}
                   </p>
                 </div>
               </div>
